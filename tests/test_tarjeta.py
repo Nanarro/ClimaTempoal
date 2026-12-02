@@ -135,8 +135,10 @@ class TestBloquesDiarios(unittest.TestCase):
         self.assertEqual(direccion_viento_texto(270), "OESTE")
 
     def test_etiqueta_bloque(self):
+        # El fixture de la mañana es lluvia constante (código 61,
+        # prob 80%): la etiqueta dice LLUVIA, igual que su foto.
         bloques = obtener_bloques_diarios(_datos_ejemplo())
-        self.assertIn(etiqueta_bloque(bloques[0]), ("LLUVIAS", "POSIBLES LLUVIAS"))
+        self.assertEqual(etiqueta_bloque(bloques[0]), "LLUVIA")
 
     def test_nivel_confianza(self):
         bloques = obtener_bloques_diarios(_datos_ejemplo())
@@ -258,6 +260,77 @@ class TestTarjetaImagen(unittest.TestCase):
         self.assertTrue(os.path.exists(ruta))
         os.remove(ruta)
 
+    # Geometría del rediseño v2 (panel 372x470, foto 352x276):
+    # panel 0 en x0=24, foto en (34, 212)
+    _X_FOTO, _Y_FOTO = 34, 212
+    _ANCHO_FOTO, _ALTO_FOTO = 352, 276
+
+    def test_foto_protagonista_visible(self):
+        # v2: la foto ya no se oscurece con blend 0.55; el centro de
+        # la foto (sin degradado) es casi igual a la foto original.
+        # El fixture de la mañana usa lluvia.jpg (código 61).
+        ruta = "/tmp/tarjeta_test_foto.png"
+        if os.path.exists(ruta):
+            os.remove(ruta)
+        generar_tarjeta_diaria(_datos_ejemplo(), ruta)
+        with Image.open(ruta) as img:
+            pixel = img.convert("RGB").getpixel((210, 344))
+        base = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                            "..", "assets", "fondos", "lluvia.jpg")
+        with Image.open(base) as foto:
+            # Recorte centrado a 352x276: escala 0.46, sobran 8 px a
+            # cada lado; el punto (210, 344) cae en (400, 287)
+            esperado = foto.convert("RGB").getpixel((400, 287))
+        for real, exp in zip(pixel, esperado):
+            self.assertLess(abs(real - exp), 50, (pixel, esperado))
+        os.remove(ruta)
+
+    def test_franja_etiqueta_oscura_al_pie_de_la_foto(self):
+        # v2: la etiqueta ya no es pastilla de color, es franja oscura
+        # translúcida al pie de la foto: el rincón inferior derecho
+        # de la foto (lejos del texto) queda oscuro.
+        ruta = "/tmp/tarjeta_test_franja.png"
+        if os.path.exists(ruta):
+            os.remove(ruta)
+        generar_tarjeta_diaria(_datos_ejemplo(), ruta)
+        with Image.open(ruta) as img:
+            pixel = img.convert("RGB").getpixel(
+                (self._X_FOTO + self._ANCHO_FOTO - 20,
+                 self._Y_FOTO + self._ALTO_FOTO - 8))
+        self.assertTrue(all(c < 110 for c in pixel), pixel)
+        os.remove(ruta)
+
+    def test_confianza_mas_fina(self):
+        # v2: los segmentos de confianza miden 18 px de alto (antes
+        # 26): justo debajo de ellos (y=680) ya se ve el fondo.
+        ruta = "/tmp/tarjeta_test_confianza.png"
+        if os.path.exists(ruta):
+            os.remove(ruta)
+        generar_tarjeta_diaria(_datos_ejemplo(), ruta)
+        with Image.open(ruta) as img:
+            pixel = img.convert("RGB").getpixel((600, 680))
+        self.assertEqual(pixel, (11, 21, 38), pixel)
+        os.remove(ruta)
+
+    def test_luna_en_noche_despejada(self):
+        # v2: de noche y despejado el encabezado lleva una luna
+        # creciente dibujada, no el glifo de sol.
+        datos = _datos_ejemplo()
+        for h in range(24):
+            datos['hourly']['weather_code'][h] = 0
+            datos['hourly']['precipitation_probability'][h] = 0
+            datos['hourly']['cloud_cover'][h] = 10
+        ruta = "/tmp/tarjeta_test_luna.png"
+        if os.path.exists(ruta):
+            os.remove(ruta)
+        generar_tarjeta_diaria(datos, ruta)
+        with Image.open(ruta) as img:
+            # Panel de noche: x0=804, luna centrada en ~(826, 187);
+            # el punto (828, 190) cae en la parte clara de la luna.
+            pixel = img.convert("RGB").getpixel((828, 190))
+        self.assertTrue(all(c > 200 for c in pixel), pixel)
+        os.remove(ruta)
+
 
 def _bloque_base(**cambios):
     """Bloque sintético con valores por defecto (día despejado)."""
@@ -282,9 +355,10 @@ class TestFondos(unittest.TestCase):
         esperadas = {
             'despejado.jpg', 'soleado.jpg', 'nublado.jpg', 'chubascos.jpg',
             'tormenta.jpg', 'viento.jpg', 'calor.jpg', 'calor_extremo.jpg',
-            'sequia.jpg', 'frente_frio.jpg', 'noche_despejado.jpg',
+            'sequia.jpg', 'frente_frio.jpg', 'niebla.jpg', 'llovizna.jpg',
+            'lluvia.jpg', 'noche_despejado.jpg',
             'noche_nublado.jpg', 'noche_chubascos.jpg', 'noche_tormenta.jpg',
-            'noche_frente_frio.jpg',
+            'noche_frente_frio.jpg', 'noche_niebla.jpg',
         }
         presentes = set(os.listdir(DIR_FONDOS))
         self.assertTrue(esperadas <= presentes,
@@ -294,6 +368,12 @@ class TestFondos(unittest.TestCase):
         casos = [
             ({}, 'despejado.jpg'),
             ({'codigo': 95}, 'tormenta.jpg'),
+            ({'codigo': 45}, 'niebla.jpg'),
+            ({'codigo': 48}, 'niebla.jpg'),
+            ({'codigo': 51}, 'llovizna.jpg'),
+            ({'codigo': 55}, 'llovizna.jpg'),
+            ({'codigo': 61}, 'lluvia.jpg'),
+            ({'codigo': 65}, 'lluvia.jpg'),
             ({'viento_max': 55.0}, 'frente_frio.jpg'),
             ({'temp_max': 41.0}, 'calor_extremo.jpg'),
             ({'prob_max': 80}, 'chubascos.jpg'),
@@ -314,6 +394,11 @@ class TestFondos(unittest.TestCase):
             ({}, 'noche_despejado.jpg'),
             ({'prob_max': 80}, 'noche_chubascos.jpg'),
             ({'codigo': 95}, 'noche_tormenta.jpg'),
+            ({'codigo': 45}, 'noche_niebla.jpg'),
+            # Llovizna y lluvia no tienen variante nocturna: de noche
+            # usan su foto de día
+            ({'codigo': 51}, 'llovizna.jpg'),
+            ({'codigo': 61}, 'lluvia.jpg'),
             ({'viento_max': 55.0}, 'noche_frente_frio.jpg'),
             ({'temp_max': 36.0}, 'noche_despejado.jpg'),
         ]
@@ -329,8 +414,102 @@ class TestFondos(unittest.TestCase):
         tarjeta_mod.DIR_FONDOS = "/tmp/no-existe-fondos"
         try:
             self.assertIsNone(seleccionar_fondo(_bloque_base()))
+            self.assertIsNone(
+                seleccionar_fondo(_bloque_base(codigo=45)))
         finally:
             tarjeta_mod.DIR_FONDOS = original
+
+
+class TestEtiquetaCoherente(unittest.TestCase):
+    """La etiqueta del panel y la foto describen la misma condición.
+
+    Antes la etiqueta medía la nubosidad con otros umbrales que la
+    foto (70/40/20 frente a 75), así que la tarde decía MEDIO NUBLADO
+    sobre una foto casi despejada. Ahora ambas salen de la misma
+    condición (formato.condicion_bloque).
+    """
+
+    def test_etiqueta_por_codigo_wmo(self):
+        casos = [
+            (45, "NIEBLA"),
+            (48, "NIEBLA"),
+            (51, "LLOVIZNA"),
+            (55, "LLOVIZNA"),
+            (61, "LLUVIA"),
+            (65, "LLUVIA"),
+        ]
+        for codigo, esperado in casos:
+            with self.subTest(codigo=codigo):
+                self.assertEqual(
+                    etiqueta_bloque(_bloque_base(codigo=codigo)), esperado)
+
+    def test_etiqueta_y_foto_coinciden(self):
+        # (cambios al bloque, foto esperada, etiqueta esperada)
+        casos = [
+            ({}, 'despejado.jpg', "DESPEJADO"),
+            ({'codigo': 95}, 'tormenta.jpg', "TORMENTA"),
+            ({'codigo': 45}, 'niebla.jpg', "NIEBLA"),
+            ({'codigo': 48}, 'niebla.jpg', "NIEBLA"),
+            ({'codigo': 51}, 'llovizna.jpg', "LLOVIZNA"),
+            ({'codigo': 55}, 'llovizna.jpg', "LLOVIZNA"),
+            ({'codigo': 61}, 'lluvia.jpg', "LLUVIA"),
+            ({'codigo': 65}, 'lluvia.jpg', "LLUVIA"),
+            ({'viento_max': 55.0}, 'frente_frio.jpg', "VIENTO FUERTE"),
+            ({'temp_max': 41.0}, 'calor_extremo.jpg', "CALUROSO"),
+            ({'prob_max': 80}, 'chubascos.jpg', "LLUVIAS"),
+            ({'prob_max': 65}, 'chubascos.jpg', "POSIBLES LLUVIAS"),
+            ({'prob_max': 45}, 'chubascos.jpg', "POSIBLES LLUVIAS"),
+            ({'lluvia_7d': 0.5, 'temp_max': 34.0},
+             'sequia.jpg', "DESPEJADO"),
+            ({'temp_max': 36.0}, 'calor.jpg', "CALUROSO"),
+            ({'viento_max': 35.0}, 'viento.jpg', "VIENTO FUERTE"),
+            ({'nubosidad_media': 90}, 'nublado.jpg', "NUBLADO"),
+            ({'temp_media': 29.0, 'nubosidad_media': 20},
+             'soleado.jpg', "DESPEJADO"),
+        ]
+        for cambios, foto, etiqueta in casos:
+            with self.subTest(cambios=cambios):
+                bloque = _bloque_base(**cambios)
+                ruta = seleccionar_fondo(bloque)
+                self.assertIsNotNone(ruta, f"sin foto para {cambios}")
+                self.assertTrue(ruta.endswith(foto), ruta)
+                self.assertEqual(etiqueta_bloque(bloque), etiqueta)
+
+    def test_tarde_2_dic_coherente(self):
+        # La tarde de hoy 2 dic: código 2, nubosidad media 58.
+        # Antes decía MEDIO NUBLADO sobre la foto de despejado; ahora
+        # etiqueta y foto dicen lo mismo: DESPEJADO.
+        bloque = _bloque_base(
+            codigo=2, prob_max=0, temp_max=27.0, temp_media=25.9,
+            viento_max=11.3, nubosidad_media=58, lluvia_7d=5.0)
+        ruta = seleccionar_fondo(bloque)
+        self.assertTrue(ruta.endswith('despejado.jpg'), ruta)
+        self.assertEqual(etiqueta_bloque(bloque), "DESPEJADO")
+
+    def test_manana_2_dic_niebla(self):
+        # La mañana de hoy 2 dic: niebla real (código 45).
+        bloque = _bloque_base(
+            codigo=45, prob_max=0, temp_max=22.3, temp_media=17.0,
+            viento_max=5.0, nubosidad_media=90, lluvia_7d=5.0)
+        ruta = seleccionar_fondo(bloque)
+        self.assertTrue(ruta.endswith('niebla.jpg'), ruta)
+        self.assertEqual(etiqueta_bloque(bloque), "NIEBLA")
+
+    def test_lluvia_fuerte_y_norte_siguen_igual(self):
+        # Las ramas de lluvia fuerte y norte no cambian: la etiqueta
+        # sigue avisando lo importante aunque la foto sea otra.
+        self.assertEqual(
+            etiqueta_bloque(_bloque_base(
+                codigo=80, prob_max=90, lluvia_mm=12.0)),
+            "LLUVIAS FUERTES")
+        self.assertEqual(
+            etiqueta_bloque(_bloque_base(
+                viento_dir="NORTE", viento_max=45.0)),
+            "NORTE FUERTE")
+        self.assertEqual(
+            etiqueta_bloque(_bloque_base(
+                viento_dir="NORTE", viento_max=25.0)),
+            "NORTE MODERADO")
 
 
 class TestCuentaRegresiva(unittest.TestCase):
