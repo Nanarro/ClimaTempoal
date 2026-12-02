@@ -2,10 +2,10 @@
 Módulo de formateo de mensajes para Telegram
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from .grafica_navidad import frase_rango_minima
 from .interpretador import interpretar_bloque, interpretar_dia
-from .utils import (logger, DIAS_ESP, formatear_fecha_completa,
+from .utils import (logger, DIAS_ESP, MESES_ESP, formatear_fecha_completa,
                     obtener_hora_mexico)
 
 def obtener_icono_clima(codigo):
@@ -819,3 +819,86 @@ def generar_caption_navidad(distribucion, interpretacion=None, hoy=None):
     except Exception as e:
         logger.error(f"Error generando caption de Navidad: {e}")
         return CAPTION_NAVIDAD_BASE
+
+
+# Caption del panorama semanal (mismo límite de Telegram: 1024
+# caracteres; aquí se usa 1000 como margen, como los otros).
+def generar_caption_panorama(datos_panorama, hoy=None):
+    """
+    Caption corto para la foto del panorama semanal: rango de fechas
+    y los 3 datos que más importan (máxima más alta, mínima más
+    baja y día más lluvioso), derivados de los días del panorama.
+
+    NO repite la narrativa semanal del texto (LA SEMANA EN TEMPOAL):
+    el caption es solo el resumen de la imagen, para quien la ve en
+    Telegram sin abrir el reporte completo. Si no hay días, devuelve
+    el título base.
+    """
+    base = "📅 <b>LA SEMANA EN TEMPOAL</b>"
+    try:
+        dias = (datos_panorama or {}).get('dias') or []
+        if not dias:
+            return base
+
+        def _dia_txt(fecha):
+            """' el miércoles 2' para un date, o '' si no hay fecha."""
+            if not isinstance(fecha, date):
+                return ""
+            nombre = DIAS_ESP.get(fecha.strftime("%A"), "")
+            return (" el " + nombre + " " + str(fecha.day)).lower()
+
+        # Rango de fechas: "del miércoles 2 al viernes 11 de diciembre"
+        inicio = dias[0].get('fecha')
+        fin = dias[-1].get('fecha')
+        if isinstance(inicio, date) and isinstance(fin, date):
+            dia_ini = DIAS_ESP.get(inicio.strftime("%A"), "").capitalize()
+            dia_fin = DIAS_ESP.get(fin.strftime("%A"), "").capitalize()
+            mes_fin = MESES_ESP.get(fin.month, "").lower()
+            if inicio.month == fin.month:
+                rango = (f"Del {dia_ini} {inicio.day} al {dia_fin} "
+                         f"{fin.day} de {mes_fin}")
+            else:
+                mes_ini = MESES_ESP.get(inicio.month, "").lower()
+                rango = (f"Del {dia_ini} {inicio.day} de {mes_ini} al "
+                         f"{dia_fin} {fin.day} de {mes_fin}")
+        else:
+            rango = ""
+        caption = base
+        if rango:
+            caption += f" {rango}."
+        con_max = [d for d in dias if d.get('max') is not None]
+        con_min = [d for d in dias if d.get('min') is not None]
+        con_lluvia = [d for d in dias
+                      if d.get('prob_lluvia') is not None]
+        if con_max:
+            d = max(con_max, key=lambda x: x['max'])
+            caption += (f" La máxima más alta: {round(d['max'])} °C"
+                        f"{_dia_txt(d.get('fecha'))}.")
+        if con_min:
+            d = min(con_min, key=lambda x: x['min'])
+            caption += (f" La mínima más baja: {round(d['min'])} °C"
+                        f"{_dia_txt(d.get('fecha'))}.")
+        if con_lluvia:
+            d = max(con_lluvia, key=lambda x: x['prob_lluvia'])
+            caption += (f" El día más lluvioso:"
+                        f"{_dia_txt(d.get('fecha'))}, con "
+                        f"{round(d['prob_lluvia'])}% de probabilidad.")
+        n_gfs = sum(1 for d in dias if d.get('fuente') == 'gfs')
+        if n_gfs:
+            caption += (f" Los últimos {n_gfs} días son del ensemble "
+                        "GFS.")
+        if len(caption) <= 1000:
+            return caption
+        # Recortar por frases completas (nunca a media palabra).
+        frases = caption.split(". ")
+        recortado = frases[0]
+        for frase in frases[1:]:
+            if len(recortado) + 2 + len(frase) + 1 > 1000:
+                break
+            recortado += ". " + frase
+        if not recortado.endswith("."):
+            recortado += "."
+        return recortado[:1000]
+    except Exception as e:
+        logger.error(f"Error generando caption del panorama: {e}")
+        return base
