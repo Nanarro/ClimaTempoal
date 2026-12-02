@@ -347,7 +347,6 @@ def generar_mensaje_completo(data, alertas, eventos_especiales,
             msg += " · Ensemble ECMWF"
         msg += "</i>\n"
         msg += "🛡️ <i>Protección Civil Tempoal</i>"
-
         return msg
 
     except Exception as e:
@@ -608,13 +607,115 @@ def extraer_ensemble_bloque(ensemble, hora_inicio, hora_fin, fecha_hoy):
     }
 
 
+# Códigos WMO de tormenta eléctrica
+CODIGOS_TORMENTA = {95, 96, 99}
+
+# Códigos WMO que nombran el fenómeno por sí solos: la foto y la
+# etiqueta hablan de lo mismo (niebla, llovizna o lluvia constante).
+# Los chubascos (80/81/82) no están aquí: se deciden por probabilidad,
+# como siempre, porque son intermitentes y no un código continuo.
+CONDICION_POR_CODIGO = {
+    45: "niebla",
+    48: "niebla",
+    51: "llovizna",
+    53: "llovizna",
+    55: "llovizna",
+    61: "lluvia",
+    63: "lluvia",
+    65: "lluvia",
+}
+
+
+def condicion_por_codigo(codigo):
+    """Condición con foto propia según el código WMO, o None."""
+    return CONDICION_POR_CODIGO.get(codigo)
+
+
+def condicion_bloque(resumen):
+    """Condición del bloque: la ÚNICA fuente de verdad para la foto
+    de la tarjeta y para la etiqueta del panel.
+
+    Prioridad: tormenta > niebla > llovizna > lluvia > frente frío
+    (viento muy fuerte) > calor extremo > chubascos > sequía (semana
+    casi sin lluvia y calor) > calor > viento > nublado > soleado >
+    despejado. Antes vivía en tarjeta.py como `_condicion_dia`; se
+    mueve aquí para que la etiqueta use exactamente la misma
+    condición que la foto, sin ciclos de importación (tarjeta.py ya
+    importa de este módulo; al revés sería un ciclo).
+    """
+    codigo = resumen.get('codigo')
+    prob = resumen.get('prob_max') or 0
+    tmax = resumen.get('temp_max')
+    tmedia = resumen.get('temp_media')
+    vmax = resumen.get('viento_max')
+    nub = resumen.get('nubosidad_media')
+    lluvia_7d = resumen.get('lluvia_7d')
+    if codigo in CODIGOS_TORMENTA:
+        return 'tormenta'
+    por_codigo = condicion_por_codigo(codigo)
+    if por_codigo is not None:
+        return por_codigo
+    if vmax is not None and vmax >= 50:
+        return 'frente_frio'
+    if tmax is not None and tmax >= 40:
+        return 'calor_extremo'
+    if prob >= 60:
+        return 'chubascos'
+    if (lluvia_7d is not None and lluvia_7d < 2
+            and tmax is not None and tmax >= 32):
+        return 'sequia'
+    if tmax is not None and tmax >= 35:
+        return 'calor'
+    if vmax is not None and vmax >= 30:
+        return 'viento'
+    if nub is not None and nub >= 75:
+        return 'nublado'
+    if prob >= 30:
+        return 'chubascos'
+    if tmedia is not None and tmedia >= 28 and (nub or 100) <= 40:
+        return 'soleado'
+    return 'despejado'
+
+
+# Etiqueta que corresponde a cada condición de foto. Como la etiqueta
+# y la foto salen de la misma condición (condicion_bloque), nunca
+# vuelven a contradecirse (antes la etiqueta medía la nubosidad con
+# otros umbrales: 70/40/20 frente a 75 de la foto, y por eso la tarde
+# decía MEDIO NUBLADO sobre una foto casi despejada).
+ETIQUETA_POR_CONDICION = {
+    "tormenta": "TORMENTA",
+    "nublado": "NUBLADO",
+    "despejado": "DESPEJADO",
+    "soleado": "DESPEJADO",
+    "chubascos": "POSIBLES LLUVIAS",
+    "viento": "VIENTO FUERTE",
+    "frente_frio": "VIENTO FUERTE",
+    "calor": "CALUROSO",
+    "calor_extremo": "CALUROSO",
+    "sequia": "DESPEJADO",
+}
+
+
 def etiqueta_bloque(resumen):
-    """Etiqueta corta del bloque, estilo MeteoAlert (ej. NORTE LIGERO)."""
+    """Etiqueta corta del bloque, estilo MeteoAlert (ej. NORTE LIGERO).
+
+    Describe la misma condición que la foto del panel: primero el
+    fenómeno por código WMO (niebla, llovizna, lluvia constante),
+    luego la lluvia fuerte y el norte, y el resto sale de la
+    condición que también elige la foto (condicion_bloque).
+    """
+    codigo = resumen.get('codigo')
+    por_codigo = condicion_por_codigo(codigo)
+    if por_codigo == "niebla":
+        return "NIEBLA"
+    if por_codigo == "llovizna":
+        return "LLOVIZNA"
+    if por_codigo == "lluvia":
+        return "LLUVIA"
     prob = resumen.get('prob_max') or 0
     lluvia = resumen.get('lluvia_mm') or 0
     viento_dir = resumen.get('viento_dir')
     viento_max = resumen.get('viento_max') or 0
-    nubes = resumen.get('nubosidad_media')
 
     if lluvia >= 10 or prob >= 80:
         return "LLUVIAS FUERTES" if lluvia >= 10 else "LLUVIAS"
@@ -627,16 +728,8 @@ def etiqueta_bloque(resumen):
             return "NORTE MODERADO"
         if viento_max >= 10:
             return "NORTE LIGERO"
-    if nubes is not None:
-        if nubes >= 70:
-            return "NUBLADO"
-        if nubes >= 40:
-            return "MEDIO NUBLADO"
-        if nubes < 20 and prob < 20:
-            return "DESPEJADO"
-    if prob >= 40:
-        return "LLUVIA LIGERA"
-    return "PARCIALMENTE NUBLADO"
+    return ETIQUETA_POR_CONDICION.get(
+        condicion_bloque(resumen), "PARCIALMENTE NUBLADO")
 
 
 def nivel_confianza(bloques):
