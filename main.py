@@ -18,10 +18,12 @@ from src.clima import (
     obtener_condiciones_actuales,
     obtener_datos_ensemble,
     obtener_datos_ensemble_navidad,
+    obtener_datos_panorama,
 )
 from src.alertas import analizar_riesgos_climaticos, detectar_eventos_especiales
 from src.formato import (
     generar_caption_navidad,
+    generar_caption_panorama,
     generar_caption_tarjeta,
     generar_mensaje_completo,
 )
@@ -36,9 +38,10 @@ from src.grafica_navidad import (
     generar_grafica_navidad,
     temporada_navidad,
 )
+from src.panorama_semanal import generar_panorama_semanal
 from src.tarjeta import generar_tarjeta_diaria
 from src.telegram_bot import enviar_mensaje_telegram, enviar_foto_telegram, validar_configuracion_telegram
-from src.utils import logger
+from src.utils import logger, obtener_hora_mexico
 
 def main():
     """Función principal del sistema"""
@@ -164,10 +167,19 @@ def main():
     ruta_tarjeta = None
     caption_tarjeta = None
     try:
-        ruta_logo = os.path.join(os.path.dirname(__file__), 'logo.png')
+        # Logos oficiales (PNG sin fondo) en el encabezado; si faltan,
+        # cae al logo único del repo.
+        base = os.path.dirname(__file__)
+        rutas_logos = [
+            os.path.join(base, 'assets', 'logos', 'proteccion_civil.png'),
+            os.path.join(base, 'assets', 'logos', 'gobierno_municipal.png'),
+        ]
+        rutas_logos = [r for r in rutas_logos if os.path.exists(r)]
+        ruta_logo = os.path.join(base, 'logo.png')
         ruta_tarjeta = generar_tarjeta_diaria(
             datos, "tarjeta_clima.png",
             ruta_logo=ruta_logo if os.path.exists(ruta_logo) else None,
+            rutas_logos=rutas_logos or None,
             ensemble=ensemble)
         if ruta_tarjeta:
             # La narrativa diaria también va en el texto de la
@@ -220,6 +232,25 @@ def main():
     else:
         logger.info("   Fuera de temporada, se omite")
 
+    # 4d. Panorama semanal (opcional, best-effort: SOLO los miércoles,
+    # junto al reporte diario de las 06:00; nunca bloquea el reporte)
+    logger.info("\n📋 PASO 4d: Panorama semanal (solo miércoles)...")
+    ruta_panorama = None
+    datos_panorama = None
+    if obtener_hora_mexico().weekday() == 2:
+        try:
+            datos_panorama = obtener_datos_panorama()
+            if datos_panorama:
+                ruta_panorama = generar_panorama_semanal(
+                    datos_panorama, "panorama_semanal.png")
+            if not ruta_panorama:
+                logger.warning("⚠️  Sin panorama semanal, el reporte sigue igual")
+        except Exception as e:
+            logger.warning(f"⚠️  Panorama semanal no disponible ({e})")
+            ruta_panorama = None
+    else:
+        logger.info("   Hoy no es miércoles, se omite")
+
     # 5. Enviar a Telegram: primero la tarjeta con sus conclusiones y
     # después el reporte de texto completo (la tarjeta es opcional: si
     # falla su envío, el reporte de texto sigue siendo el envío principal)
@@ -232,6 +263,10 @@ def main():
             distribucion_navidad, interpretacion=interpretacion_navidad)
         if not enviar_foto_telegram(ruta_navidad, caption_navidad):
             logger.warning("⚠️  No se pudo enviar la gráfica de Navidad")
+    if ruta_panorama:
+        caption_panorama = generar_caption_panorama(datos_panorama)
+        if not enviar_foto_telegram(ruta_panorama, caption_panorama):
+            logger.warning("⚠️  No se pudo enviar el panorama semanal")
     exito = enviar_mensaje_telegram(mensaje, max_reintentos=3)
     
     # 6. Resultado final
