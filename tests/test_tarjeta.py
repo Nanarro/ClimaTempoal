@@ -218,6 +218,46 @@ class TestTarjetaImagen(unittest.TestCase):
             self.assertEqual(img.format, "PNG")
         os.remove(ruta)
 
+    def test_genera_png_con_dos_logos(self):
+        # Los dos logos oficiales en el encabezado; ambos archivos
+        # existen en assets/logos y la tarjeta sale en 1200x800.
+        base = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                            "..", "assets", "logos")
+        rutas = [
+            os.path.join(base, "proteccion_civil.png"),
+            os.path.join(base, "gobierno_municipal.png"),
+        ]
+        for ruta_logo in rutas:
+            self.assertTrue(os.path.exists(ruta_logo), ruta_logo)
+        ruta = "/tmp/tarjeta_test_logos.png"
+        if os.path.exists(ruta):
+            os.remove(ruta)
+        resultado = generar_tarjeta_diaria(
+            _datos_ejemplo(), ruta, rutas_logos=rutas)
+        self.assertEqual(resultado, ruta)
+        self.assertTrue(os.path.exists(ruta))
+        from PIL import Image
+        with Image.open(ruta) as img:
+            self.assertEqual(img.size, (1200, 800))
+            # La tarjetita blanca de la esquina superior derecha:
+            # un punto dentro de ella y fuera de los logos es blanco.
+            pixel = img.convert("RGB").getpixel((1050, 126))
+            self.assertTrue(all(c > 240 for c in pixel), pixel)
+        os.remove(ruta)
+
+    def test_genera_png_sin_logos(self):
+        # Sin archivos de logo (ruta inexistente), la tarjeta se
+        # genera igual.
+        ruta = "/tmp/tarjeta_test_sin_logos.png"
+        if os.path.exists(ruta):
+            os.remove(ruta)
+        resultado = generar_tarjeta_diaria(
+            _datos_ejemplo(), ruta,
+            rutas_logos=["/tmp/no_existe_logo.png"])
+        self.assertEqual(resultado, ruta)
+        self.assertTrue(os.path.exists(ruta))
+        os.remove(ruta)
+
 
 def _bloque_base(**cambios):
     """Bloque sintético con valores por defecto (día despejado)."""
