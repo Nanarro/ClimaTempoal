@@ -2,12 +2,13 @@
 Generación de la tarjeta diaria de pronóstico (imagen) estilo MeteoAlert.
 
 Dibuja con Pillow una tarjeta oscura con 3 paneles (mañana / tarde / noche),
-cada uno con foto de fondo según el clima, temperatura, sensación térmica,
-probabilidad de lluvia, viento, presión y una etiqueta corta, más la barra
-de nivel de confianza, un contador discreto de la próxima festividad y,
-en diciembre, esferas navideñas en el encabezado.
+cada uno con foto de fondo protagonista según el clima, temperatura enorme
+con color según su valor, sensación térmica al lado, franja de etiqueta al
+pie de la foto y tres celdas de datos (lluvia, viento, presión), más la
+barra fina de nivel de confianza, un contador discreto de la próxima
+festividad y, en diciembre, esferas navideñas en el encabezado.
 
-Fotos en assets/fondos/ (10 de día + 5 de noche). Si falta una foto, el
+Fotos en assets/fondos/ (13 de día + 6 de noche). Si falta una foto, el
 panel usa el color sólido de siempre: la tarjeta nunca falla por eso.
 """
 
@@ -17,6 +18,7 @@ from datetime import date
 from PIL import Image, ImageDraw, ImageFont
 
 from .formato import (
+    condicion_bloque,
     etiqueta_bloque,
     nivel_confianza,
     obtener_bloques_diarios,
@@ -27,15 +29,13 @@ from .utils import DIAS_ESP, MESES_ESP, logger, obtener_hora_mexico
 DIR_FONDOS = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                           "..", "assets", "fondos")
 
-# Códigos WMO de tormenta eléctrica
-CODIGOS_TORMENTA = {95, 96, 99}
-
-# Equivalente nocturno de cada condición de día (solo existen 5 fotos
-# de noche; el resto cae a la más parecida)
+# Equivalente nocturno de cada condición de día (solo existen 6 fotos
+# de noche; el resto cae a la más parecida, o a su foto de día)
 NOCHE_MAPA = {
     "tormenta": "noche_tormenta",
     "frente_frio": "noche_frente_frio",
     "chubascos": "noche_chubascos",
+    "niebla": "noche_niebla",
     "nublado": "noche_nublado",
     "despejado": "noche_despejado",
     "soleado": "noche_despejado",
@@ -66,10 +66,11 @@ COLOR_BORDE_PANEL = (42, 63, 95)
 COLOR_TEXTO = (255, 255, 255)
 COLOR_TEXTO_SUAVE = (159, 179, 200)
 COLOR_ACENTO = (214, 38, 61)       # Rojo MeteoAlert
-COLOR_ETIQUETA_LLUVIA = (47, 128, 237)
-COLOR_ETIQUETA_NORTE = (33, 158, 188)
-COLOR_ETIQUETA_NUBLADO = (90, 107, 124)
-COLOR_ETIQUETA_DESPEJADO = (242, 201, 76)
+COLOR_CELDA = (15, 28, 48)         # Celdas de datos bajo la foto
+COLOR_CELDA_BORDE = (42, 63, 95)
+COLOR_ICONO = (220, 228, 240)      # Íconos pequeños de las celdas
+COLOR_LUNA = (226, 232, 240)
+COLOR_SOMBRA_TEXTO = (8, 16, 30)   # Contorno oscuro del número sobre la foto
 COLOR_CONFIANZA_BAJA = (242, 153, 74)
 COLOR_CONFIANZA_MEDIA = (242, 201, 76)
 COLOR_CONFIANZA_ALTA = (46, 204, 113)
@@ -151,53 +152,121 @@ def _color_temperatura(temp):
     return (235, 87, 87)         # Rojo (calor)
 
 
-def _color_etiqueta(etiqueta):
-    """Color de fondo de la franja de etiqueta del panel."""
-    if "LLUVIA" in etiqueta:
-        return COLOR_ETIQUETA_LLUVIA
-    if "NORTE" in etiqueta:
-        return COLOR_ETIQUETA_NORTE
-    if etiqueta == "DESPEJADO":
-        return COLOR_ETIQUETA_DESPEJADO
-    return COLOR_ETIQUETA_NUBLADO
+def _fuente_ajustada(texto, tamano_max, tamano_min, ancho_max,
+                    negrita=True):
+    """La fuente más grande (entre tamano_max y tamano_min) con la que
+    el texto cabe en ancho_max píxeles."""
+    tamano = tamano_max
+    while tamano > tamano_min:
+        fuente = _cargar_fuente(negrita=negrita, tamano=tamano)
+        if ImageDraw.Draw(Image.new("RGB", (10, 10))).textlength(
+                texto, font=fuente) <= ancho_max:
+            return fuente
+        tamano -= 1
+    return _cargar_fuente(negrita=negrita, tamano=tamano_min)
+
+
+def _foto_recortada(ruta, ancho, alto):
+    """Foto recortada al centro para llenar (ancho x alto) sin deformar.
+
+    Devuelve una imagen RGB o None si no se puede cargar.
+    """
+    try:
+        foto = Image.open(ruta).convert("RGB")
+    except Exception as e:
+        logger.warning(f"No se pudo cargar el fondo: {e}")
+        return None
+    escala = max(ancho / foto.width, alto / foto.height)
+    foto = foto.resize((round(foto.width * escala),
+                        round(foto.height * escala)), Image.LANCZOS)
+    x = (foto.width - ancho) // 2
+    y = (foto.height - alto) // 2
+    return foto.crop((x, y, x + ancho, y + alto))
+
+
+def _aplicar_degradado_foto(foto):
+    """Degradado oscuro suave sobre la foto: arriba para que el número
+    se lea, abajo para la franja de etiqueta. El centro queda limpio
+    para que la foto se vea."""
+    ancho, alto = foto.size
+    foto = foto.convert("RGBA")
+    velo = Image.new("RGBA", foto.size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(velo)
+    # Arriba: oscuro que se desvanece hacia el 40% de la altura
+    zona_arriba = int(alto * 0.40)
+    for y in range(zona_arriba):
+        alfa = int(110 * (1 - y / zona_arriba))
+        d.line([(0, y), (ancho, y)], fill=(0, 0, 0, alfa))
+    # Abajo: transparente hasta el 55%, oscuro hacia el borde inferior
+    inicio = int(alto * 0.55)
+    for y in range(inicio, alto):
+        alfa = int(185 * (y - inicio) / max(alto - inicio, 1))
+        d.line([(0, y), (ancho, y)], fill=(0, 0, 0, alfa))
+    return Image.alpha_composite(foto, velo)
+
+
+def _dibujar_franja_etiqueta(foto, etiqueta):
+    """Franja oscura translúcida al pie de la foto, con barra roja a la
+    izquierda y el texto en blanco en mayúsculas, estilo MeteoAlert."""
+    ancho, alto = foto.size
+    alto_franja = 38
+    y0 = alto - alto_franja
+    franja = Image.new("RGBA", (ancho, alto_franja), (0, 0, 0, 165))
+    foto.paste(franja, (0, y0), franja)
+    d = ImageDraw.Draw(foto)
+    d.rectangle([0, y0, 5, alto], fill=COLOR_ACENTO)
+    fuente = _fuente_ajustada(etiqueta, 20, 13, ancho - 44)
+    d.text((16, y0 + 8), etiqueta, font=fuente, fill=COLOR_TEXTO)
+
+
+def _icono_gota(draw, cx, y, tam=24):
+    """Gota de lluvia dibujada con PIL (círculo + punta)."""
+    r = tam // 2
+    draw.ellipse([cx - r, y + tam // 3, cx + r, y + tam],
+                 fill=COLOR_ICONO)
+    draw.polygon([(cx, y), (cx - r, y + tam // 2 + 2),
+                  (cx + r, y + tam // 2 + 2)], fill=COLOR_ICONO)
+
+
+def _icono_viento(draw, cx, y, tam=24):
+    """Viento: tres líneas horizontales con un rizo en la punta."""
+    ancho = tam
+    x0 = cx - ancho // 2
+    for i, largo in enumerate((ancho, ancho * 2 // 3, ancho * 5 // 6)):
+        yy = y + 3 + i * 7
+        draw.line([(x0, yy), (x0 + largo, yy)], fill=COLOR_ICONO, width=2)
+        if i == 0:
+            draw.arc([x0 + largo - 2, yy - 5, x0 + largo + 8, yy + 5],
+                     -90, 90, fill=COLOR_ICONO, width=2)
+
+
+def _icono_manometro(draw, cx, y, tam=24):
+    """Manómetro de presión: semicírculo con aguja y punto central."""
+    r = tam // 2
+    draw.arc([cx - r, y, cx + r, y + tam], 180, 360,
+             fill=COLOR_ICONO, width=2)
+    draw.line([(cx, y + r), (cx - r // 2, y + r // 2)],
+              fill=COLOR_ICONO, width=2)
+    draw.ellipse([cx - 2, y + r - 2, cx + 2, y + r + 2],
+                 fill=COLOR_ICONO)
+
+
+def _dibujar_luna(draw, x, y, r, color_fondo):
+    """Luna creciente dibujada con PIL (círculo claro menos un círculo
+    del color de fondo desplazado). Se usa de noche, donde el glifo de
+    sol no tiene sentido."""
+    draw.ellipse([x, y, x + 2 * r, y + 2 * r], fill=COLOR_LUNA)
+    draw.ellipse([x + 8, y - 4, x + 2 * r + 8, y + 2 * r - 4],
+                 fill=color_fondo)
 
 
 def _condicion_dia(bloque):
-    """Condición de día del bloque, según sus datos.
+    """Condición de día del bloque.
 
-    Prioridad: tormenta > frente frío (viento muy fuerte) > calor extremo
-    > chubascos > sequía (semana casi sin lluvia y calor) > calor >
-    viento > nublado > soleado > despejado.
+    Delegado en formato.condicion_bloque: la misma función que usa la
+    etiqueta del panel, para que foto y etiqueta nunca se contradigan.
     """
-    codigo = bloque.get('codigo')
-    prob = bloque.get('prob_max') or 0
-    tmax = bloque.get('temp_max')
-    tmedia = bloque.get('temp_media')
-    vmax = bloque.get('viento_max')
-    nub = bloque.get('nubosidad_media')
-    lluvia_7d = bloque.get('lluvia_7d')
-    if codigo in CODIGOS_TORMENTA:
-        return 'tormenta'
-    if vmax is not None and vmax >= 50:
-        return 'frente_frio'
-    if tmax is not None and tmax >= 40:
-        return 'calor_extremo'
-    if prob >= 60:
-        return 'chubascos'
-    if (lluvia_7d is not None and lluvia_7d < 2
-            and tmax is not None and tmax >= 32):
-        return 'sequia'
-    if tmax is not None and tmax >= 35:
-        return 'calor'
-    if vmax is not None and vmax >= 30:
-        return 'viento'
-    if nub is not None and nub >= 75:
-        return 'nublado'
-    if prob >= 30:
-        return 'chubascos'
-    if tmedia is not None and tmedia >= 28 and (nub or 100) <= 40:
-        return 'soleado'
-    return 'despejado'
+    return condicion_bloque(bloque)
 
 
 def seleccionar_fondo(bloque):
@@ -376,101 +445,103 @@ def generar_tarjeta_diaria(datos, ruta_salida, ruta_logo=None, ensemble=None,
         y_panel = 158
         alto_panel = 470
 
-        fuente_nombre = _cargar_fuente(negrita=True, tamano=32)
-        fuente_horas = _cargar_fuente(tamano=20)
-        fuente_glifo = _cargar_fuente(tamano=56)
-        fuente_temp = _cargar_fuente(negrita=True, tamano=88)
-        fuente_st = _cargar_fuente(negrita=True, tamano=52)
-        fuente_st_etiqueta = _cargar_fuente(negrita=True, tamano=15)
-        fuente_sensacion = _cargar_fuente(tamano=22)
-        fuente_fila_etiqueta = _cargar_fuente(tamano=20)
-        fuente_fila_valor = _cargar_fuente(negrita=True, tamano=24)
-        # El viento va en 22 para que la dirección completa quepa
-        fuente_viento = _cargar_fuente(negrita=True, tamano=22)
-        fuente_tag = _cargar_fuente(negrita=True, tamano=24)
+        fuente_glifo = _cargar_fuente(tamano=30)
+        fuente_chip_horas = _cargar_fuente(negrita=True, tamano=15)
+        fuente_temp = _cargar_fuente(negrita=True, tamano=104)
+        fuente_st = _cargar_fuente(negrita=True, tamano=46)
+        fuente_st_etiqueta = _cargar_fuente(negrita=True, tamano=13)
+        fuente_celda_valor = _cargar_fuente(negrita=True, tamano=28)
+        fuente_celda_etiqueta = _cargar_fuente(tamano=13)
 
         for i, bloque in enumerate(bloques):
             x0 = margen + i * (ancho_panel + 18)
             x1 = x0 + ancho_panel
-            xc = (x0 + x1) // 2
 
-            # Foto de fondo según el clima (con esquinas redondeadas y
-            # oscurecida para que el texto se lea); si no hay foto, el
-            # panel queda con el color sólido de siempre
-            ruta_fondo = seleccionar_fondo(bloque)
-            if ruta_fondo:
-                try:
-                    foto = Image.open(ruta_fondo).convert("RGB")
-                    foto = foto.resize((ancho_panel, alto_panel),
-                                     Image.LANCZOS)
-                    capa = Image.new("RGB", foto.size, COLOR_FONDO)
-                    foto = Image.blend(foto, capa, 0.55)
-                    mascara = Image.new("L", (ancho_panel, alto_panel), 0)
-                    ImageDraw.Draw(mascara).rounded_rectangle(
-                        [0, 0, ancho_panel, alto_panel], radius=18, fill=255)
-                    img.paste(foto, (x0, y_panel), mascara)
-                    draw = ImageDraw.Draw(img)
-                except Exception as e:
-                    logger.warning(f"No se pudo cargar el fondo: {e}")
-                    ruta_fondo = None
-            if not ruta_fondo:
-                draw.rounded_rectangle([x0, y_panel, x1, y_panel + alto_panel],
-                                       radius=18, fill=COLOR_PANEL)
+            # Panel con fondo sólido oscuro; encima va la foto
+            draw.rounded_rectangle([x0, y_panel, x1, y_panel + alto_panel],
+                                   radius=18, fill=COLOR_PANEL)
             draw.rounded_rectangle([x0, y_panel, x1, y_panel + alto_panel],
                                    radius=18, outline=COLOR_BORDE_PANEL,
                                    width=2)
 
-            y = y_panel + 18
-            y = _texto_centrado(draw, xc, y, bloque['nombre'],
-                                fuente_nombre, COLOR_TEXTO)
-            y = _texto_centrado(draw, xc, y + 4, bloque['horas'],
-                                fuente_horas, COLOR_TEXTO_SUAVE)
+            # Encabezado del panel: glifo (o luna de noche) + nombre +
+            # chip con el horario, estilo MeteoAlert
+            texto_horas = bloque['horas'].upper()
+            chip_ancho = (draw.textlength(texto_horas,
+                                          font=fuente_chip_horas) + 20)
+            fuente_nombre = _fuente_ajustada(
+                bloque['nombre'], 28, 21,
+                ancho_panel - 18 - 34 - 12 - chip_ancho - 16)
+            y_enc = y_panel + 12
+            if (bloque.get('nombre') == 'NOCHE'
+                    and bloque.get('codigo') in (0, 1)):
+                _dibujar_luna(draw, x0 + 20, y_enc + 3, 11, COLOR_PANEL)
+            else:
+                glifo = GLIFOS_CLIMA.get(bloque.get('codigo'), "☁")
+                draw.text((x0 + 18, y_enc), glifo, font=fuente_glifo,
+                          fill=COLOR_TEXTO_SUAVE)
+            draw.text((x0 + 56, y_enc + 1), bloque['nombre'],
+                      font=fuente_nombre, fill=COLOR_TEXTO)
+            draw.rounded_rectangle(
+                [x1 - 18 - chip_ancho, y_enc + 2,
+                 x1 - 18, y_enc + 28],
+                radius=6, outline=COLOR_BORDE_PANEL, width=1)
+            _texto_centrado(draw, x1 - 18 - chip_ancho // 2, y_enc + 5,
+                            texto_horas, fuente_chip_horas,
+                            COLOR_TEXTO_SUAVE)
 
-            # Glifo del clima (según código WMO dominante del bloque)
-            glifo = GLIFOS_CLIMA.get(bloque.get('codigo'), "☁")
-            y = _texto_centrado(draw, xc, y + 10, glifo,
-                                fuente_glifo, COLOR_TEXTO_SUAVE)
+            # Foto protagonista: llena el panel, solo un degradado
+            # suave arriba y abajo para que el texto se lea; la
+            # etiqueta va en franja oscura al pie de la foto
+            x_foto = x0 + 10
+            y_foto = y_panel + 54
+            ancho_foto = ancho_panel - 20
+            alto_foto = 276
+            ruta_fondo = seleccionar_fondo(bloque)
+            foto = (_foto_recortada(ruta_fondo, ancho_foto, alto_foto)
+                    if ruta_fondo else None)
+            if foto is None:
+                foto = Image.new("RGB", (ancho_foto, alto_foto),
+                                 COLOR_PANEL)
+            foto = _aplicar_degradado_foto(foto)
+            _dibujar_franja_etiqueta(foto, etiqueta_bloque(bloque))
+            mascara = Image.new("L", (ancho_foto, alto_foto), 0)
+            ImageDraw.Draw(mascara).rounded_rectangle(
+                [0, 0, ancho_foto, alto_foto], radius=12, fill=255)
+            img.paste(foto.convert("RGB"), (x_foto, y_foto), mascara)
+            draw = ImageDraw.Draw(img)
 
-            # Temperatura grande + sensación térmica (S.T.) a su lado,
-            # ambas con color según su valor, como en MeteoAlert
+            # Temperatura enorme sobre la foto + sensación térmica a su
+            # lado, ambas con color según su valor, como en MeteoAlert
             temp = bloque.get('temp_media')
             sensacion = bloque.get('sensacion_media')
             texto_temp = f"{temp:.0f}°" if temp is not None else "--°"
             texto_st = (f"{sensacion:.0f}°"
                         if sensacion is not None else "--°")
-            bbox_temp = draw.textbbox((0, 0), texto_temp, font=fuente_temp)
-            bbox_st = draw.textbbox((0, 0), texto_st, font=fuente_st)
+            bbox_temp = draw.textbbox((0, 0), texto_temp,
+                                      font=fuente_temp)
             ancho_temp = bbox_temp[2] - bbox_temp[0]
-            ancho_st = bbox_st[2] - bbox_st[0]
-            ancho_grupo = ancho_temp + 26 + ancho_st
-            x_temp = xc - ancho_grupo // 2
-            x_st = x_temp + ancho_temp + 26
-            y_temp = y + 6
+            x_temp = x_foto + 16
+            x_st = x_temp + ancho_temp + 18
+            y_temp = y_foto + 12
             draw.text((x_temp, y_temp), texto_temp, font=fuente_temp,
-                      fill=_color_temperatura(temp))
-            # Etiqueta "SENSACIÓN TÉRMICA" sobre el número de S.T.
-            draw.text((x_st, y_temp + 4), "SENSACIÓN",
-                      font=fuente_st_etiqueta, fill=COLOR_TEXTO_SUAVE)
-            draw.text((x_st, y_temp + 22), "TÉRMICA",
-                      font=fuente_st_etiqueta, fill=COLOR_TEXTO_SUAVE)
-            draw.text((x_st, y_temp + 40), texto_st, font=fuente_st,
-                      fill=_color_temperatura(sensacion))
-            y = max(y_temp + bbox_temp[3], y_temp + 40 + bbox_st[3]) + 12
+                      fill=_color_temperatura(temp),
+                      stroke_width=2, stroke_fill=COLOR_SOMBRA_TEXTO)
+            draw.text((x_st, y_temp + 8), "SENSACIÓN",
+                      font=fuente_st_etiqueta, fill=COLOR_TEXTO)
+            draw.text((x_st, y_temp + 26), "TÉRMICA",
+                      font=fuente_st_etiqueta, fill=COLOR_TEXTO)
+            draw.text((x_st, y_temp + 44), texto_st, font=fuente_st,
+                      fill=_color_temperatura(sensacion),
+                      stroke_width=2, stroke_fill=COLOR_SOMBRA_TEXTO)
 
-            # Línea divisoria del panel
-            y += 18
-            draw.line([x0 + 20, y, x1 - 20, y], fill=COLOR_BORDE_PANEL, width=2)
-            y += 16
-
-            # Filas de datos: lluvia (con color según %), viento, presión.
-            # Etiquetas en lenguaje sencillo y viento con la dirección
-            # completa cuando cabe ("NORTE 17–21 km/h"); si no cabe, la
-            # abreviatura ("N 17–21 km/h")
-            filas = []
+            # Tres celdas de datos bajo la foto, estilo MeteoAlert:
+            # ícono arriba, valor en grande, etiqueta pequeña
+            y_celda = y_foto + alto_foto + 8
+            alto_celda = 114
+            ancho_celda = (ancho_foto - 2 * 8) // 3
             prob = bloque.get('prob_max')
-            filas.append(("LLUVIA",
-                          f"{prob:.0f}%" if prob is not None else "--",
-                          _color_lluvia(prob), fuente_fila_valor))
+            texto_lluvia = (f"{prob:.0f}%" if prob is not None else "--")
             direccion = bloque.get('viento_dir') or "--"
             direccion_corta = DIRECCION_CORTA.get(direccion, direccion)
             vmin = bloque.get('viento_min')
@@ -481,35 +552,44 @@ def generar_tarjeta_diaria(datos, ruta_salida, ruta_logo=None, ensemble=None,
                 rango = f"{vmax:.0f} km/h"
             else:
                 rango = ""
-            texto_viento = f"{direccion} {rango}".strip()
-            ancho_disponible = ancho_panel - 24 - 110
-            if draw.textlength(texto_viento,
-                               font=fuente_viento) > ancho_disponible:
-                texto_viento = f"{direccion_corta} {rango}".strip()
-            filas.append(("VIENTO", texto_viento, COLOR_TEXTO, fuente_viento))
+            fuente_dir = _fuente_ajustada(direccion, 16, 12, 100)
+            if draw.textlength(direccion, font=fuente_dir) > 100:
+                direccion = direccion_corta
+                fuente_dir = _fuente_ajustada(direccion, 16, 12, 100)
+            fuente_rango = _fuente_ajustada(rango, 20, 14, 100)
             presion = bloque.get('presion_media')
-            filas.append(("PRESIÓN",
-                          f"{presion:.0f} hPa" if presion is not None else "--",
-                          COLOR_TEXTO, fuente_fila_valor))
-
-            for etiqueta, valor, color_valor, fuente_valor in filas:
-                draw.text((x0 + 24, y), etiqueta,
-                          font=fuente_fila_etiqueta, fill=COLOR_TEXTO_SUAVE)
-                bbox = draw.textbbox((0, 0), valor, font=fuente_valor)
-                draw.text((x1 - 24 - (bbox[2] - bbox[0]), y - 2), valor,
-                          font=fuente_valor, fill=color_valor)
-                y += 38
-
-            # Franja de etiqueta en la parte inferior del panel
-            etiqueta = etiqueta_bloque(bloque)
-            color_tag = _color_etiqueta(etiqueta)
-            color_texto_tag = (26, 26, 26) if etiqueta == "DESPEJADO" else COLOR_TEXTO
-            draw.rounded_rectangle(
-                [x0 + 14, y_panel + alto_panel - 62, x1 - 14,
-                 y_panel + alto_panel - 14],
-                radius=10, fill=color_tag)
-            _texto_centrado(draw, xc, y_panel + alto_panel - 54, etiqueta,
-                            fuente_tag, color_texto_tag)
+            texto_presion = (f"{presion:.0f}"
+                             if presion is not None else "--")
+            celdas = [
+                (_icono_gota, [
+                    (texto_lluvia, fuente_celda_valor,
+                     _color_lluvia(prob), y_celda + 40),
+                    ("PROB. LLUVIA", fuente_celda_etiqueta,
+                     COLOR_TEXTO_SUAVE, y_celda + 78),
+                ]),
+                (_icono_viento, [
+                    (direccion, fuente_dir, COLOR_TEXTO, y_celda + 40),
+                    (rango, fuente_rango, COLOR_TEXTO, y_celda + 64),
+                ]),
+                (_icono_manometro, [
+                    (texto_presion, fuente_celda_valor, COLOR_TEXTO,
+                     y_celda + 40),
+                    ("MB", fuente_celda_etiqueta, COLOR_TEXTO_SUAVE,
+                     y_celda + 78),
+                ]),
+            ]
+            for j, (icono, lineas) in enumerate(celdas):
+                x_celda = x_foto + j * (ancho_celda + 8)
+                xc_celda = x_celda + ancho_celda // 2
+                draw.rounded_rectangle(
+                    [x_celda, y_celda,
+                     x_celda + ancho_celda, y_celda + alto_celda],
+                    radius=10, fill=COLOR_CELDA,
+                    outline=COLOR_CELDA_BORDE, width=1)
+                icono(draw, xc_celda, y_celda + 10)
+                for texto, fuente, color, yy in lineas:
+                    _texto_centrado(draw, xc_celda, yy, texto, fuente,
+                                    color)
 
         # --- Barra de nivel de confianza ---
         y_conf = y_panel + alto_panel + 28
@@ -517,7 +597,7 @@ def generar_tarjeta_diaria(datos, ruta_salida, ruta_logo=None, ensemble=None,
         draw.text((28, y_conf), "NIVEL DE CONFIANZA DEL PRONÓSTICO",
                   font=fuente_conf, fill=COLOR_TEXTO_SUAVE)
 
-        seg_ancho, seg_alto, seg_gap = 92, 26, 8
+        seg_ancho, seg_alto, seg_gap = 92, 18, 8
         x_seg = 560
         for s in range(4):
             color = color_confianza if s < segmentos else COLOR_SEGMENTO_VACIO
@@ -528,14 +608,14 @@ def generar_tarjeta_diaria(datos, ruta_salida, ruta_logo=None, ensemble=None,
                 radius=6, fill=color)
 
         # Chip con el nivel (BAJA / MEDIA / ALTA)
-        fuente_chip = _cargar_fuente(negrita=True, tamano=24)
+        fuente_chip = _cargar_fuente(negrita=True, tamano=20)
         bbox = draw.textbbox((0, 0), confianza, font=fuente_chip)
-        chip_ancho = (bbox[2] - bbox[0]) + 36
+        chip_ancho = (bbox[2] - bbox[0]) + 28
         x_chip = ANCHO - 28 - chip_ancho
-        draw.rounded_rectangle([x_chip, y_conf - 4, ANCHO - 28,
-                                y_conf + seg_alto + 4],
+        draw.rounded_rectangle([x_chip, y_conf - 2, ANCHO - 28,
+                                y_conf + seg_alto + 2],
                                radius=8, fill=color_confianza)
-        draw.text((x_chip + 18, y_conf), confianza, font=fuente_chip,
+        draw.text((x_chip + 14, y_conf + 1), confianza, font=fuente_chip,
                   fill=(26, 26, 26) if confianza == "MEDIA" else COLOR_TEXTO)
 
         # --- Pie ---
