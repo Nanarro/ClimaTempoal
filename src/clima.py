@@ -188,7 +188,8 @@ def _direccion_mas_frecuente(valores):
 
 def _dia_panorama(fecha, max_temp=None, min_temp=None, codigo=None,
                   prob_lluvia=None, viento_max=None, viento_dir=None,
-                  presion=None, fuente=None):
+                  presion=None, presion_max=None, presion_min=None,
+                  fuente=None):
     """Un día del panorama con la forma que dibuja panorama_semanal."""
     return {
         'fecha': fecha,
@@ -199,6 +200,8 @@ def _dia_panorama(fecha, max_temp=None, min_temp=None, codigo=None,
         'viento_max': viento_max,
         'viento_dir': viento_dir,
         'presion': presion,
+        'presion_max': presion_max,
+        'presion_min': presion_min,
         'fuente': fuente,
     }
 
@@ -209,8 +212,9 @@ def obtener_datos_panorama(max_reintentos=3, timeout=20, hoy=None):
 
     - Días 1-7 (determinista): máxima/mínima, weather_code,
       probabilidad máxima de lluvia, viento máximo con su dirección
-      dominante y presión media, del endpoint determinista
-      (forecast_days=8, se salta el día de hoy).
+      dominante y presión máxima/mínima (y media como respaldo),
+      del endpoint determinista (forecast_days=8, se salta el día
+      de hoy).
     - Días 8-10 (ensemble GFS): mediana de los miembros para
       máxima/mínima, viento y presión; probabilidad de lluvia = %
       de miembros con precipitación_sum > 0.1 mm ese día; dirección
@@ -240,6 +244,8 @@ def obtener_datos_panorama(max_reintentos=3, timeout=20, hoy=None):
             "wind_speed_10m_max",
             "wind_direction_10m_dominant",
             "surface_pressure_mean",
+            "surface_pressure_max",
+            "surface_pressure_min",
         ],
         "timezone": "America/Mexico_City",
         "forecast_days": DIAS_PANORAMA_DETERMINISTA + 1,
@@ -261,6 +267,8 @@ def obtener_datos_panorama(max_reintentos=3, timeout=20, hoy=None):
             "wind_speed_10m_max",
             "wind_direction_10m_dominant",
             "surface_pressure_mean",
+            "surface_pressure_max",
+            "surface_pressure_min",
         ],
         "models": MODELO_ENSEMBLE_NAVIDAD,
         "timezone": "America/Mexico_City",
@@ -298,6 +306,10 @@ def obtener_datos_panorama(max_reintentos=3, timeout=20, hoy=None):
                         daily_det, 'wind_direction_10m_dominant', idx),
                     presion=_valor(
                         daily_det, 'surface_pressure_mean', idx),
+                    presion_max=_valor(
+                        daily_det, 'surface_pressure_max', idx),
+                    presion_min=_valor(
+                        daily_det, 'surface_pressure_min', idx),
                     fuente='det')
         if dia is None or dia.get('max') is None:
             # Días 8-10 (o respaldo si el determinista no trajo el
@@ -327,6 +339,10 @@ def obtener_datos_panorama(max_reintentos=3, timeout=20, hoy=None):
                             daily_gfs, 'wind_direction_10m_dominant', idx)),
                     presion=_mediana(_valores_miembros_diarios(
                         daily_gfs, 'surface_pressure_mean', idx)),
+                    presion_max=_mediana(_valores_miembros_diarios(
+                        daily_gfs, 'surface_pressure_max', idx)),
+                    presion_min=_mediana(_valores_miembros_diarios(
+                        daily_gfs, 'surface_pressure_min', idx)),
                     fuente='gfs')
         if dia is None:
             # Sin dato de ningún modelo: el día queda en blanco
