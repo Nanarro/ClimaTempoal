@@ -39,8 +39,14 @@ from src.clima import (
     obtener_datos_climaticos,
     obtener_datos_ensemble,
     obtener_datos_ensemble_navidad,
+    obtener_datos_panorama,
 )
-from src.formato import generar_caption_tarjeta, generar_mensaje_completo
+from src.formato import (
+    generar_caption_panorama,
+    generar_caption_tarjeta,
+    generar_mensaje_completo,
+)
+from src.panorama_semanal import generar_panorama_semanal
 from src.grafica_navidad import (
     distribucion_minima_navidad,
     generar_grafica_navidad,
@@ -394,10 +400,17 @@ def main():
         print(f"  ❌ FALLÓ ({e})")
 
     print("PASO 4b: Generando tarjeta...")
-    ruta_logo = os.path.join(os.path.dirname(__file__), '..', 'logo.png')
+    base = os.path.join(os.path.dirname(__file__), '..')
+    rutas_logos = [
+        os.path.join(base, 'assets', 'logos', 'proteccion_civil.png'),
+        os.path.join(base, 'assets', 'logos', 'gobierno_municipal.png'),
+    ]
+    rutas_logos = [r for r in rutas_logos if os.path.exists(r)]
+    ruta_logo = os.path.join(base, 'logo.png')
     ruta_tarjeta = generar_tarjeta_diaria(
         datos, 'tarjeta_prueba.png',
         ruta_logo=ruta_logo if os.path.exists(ruta_logo) else None,
+        rutas_logos=rutas_logos or None,
         ensemble=ensemble)
     if ruta_tarjeta:
         # La narrativa diaria también va en el texto de la tarjeta
@@ -435,6 +448,31 @@ def main():
             print("  ⚠️  Sin gráfica (sin datos GFS), el resto sigue igual")
     else:
         print("  ⏭️  Fuera de temporada, se omite")
+
+    print("PASO 4f: Panorama semanal (10 días, como el miércoles)...")
+    # Se ejercita siempre, aunque hoy no sea miércoles: la prueba
+    # verifica el fetch y el dibujo, no el calendario de main.py.
+    try:
+        datos_panorama = obtener_datos_panorama()
+        if datos_panorama:
+            ruta_panorama = generar_panorama_semanal(
+                datos_panorama, 'panorama_semanal_prueba.png')
+            if ruta_panorama:
+                caption_panorama = generar_caption_panorama(
+                    datos_panorama)
+                print(f"  ✅ Panorama generado "
+                      f"({len(datos_panorama['dias'])} días, caption "
+                      f"{len(caption_panorama)} caracteres)")
+                if len(caption_panorama) > 1000:
+                    errores.append("el caption del panorama pasa de "
+                                   "1000 caracteres")
+                    print("  ❌ FALLÓ (caption > 1000)")
+            else:
+                print("  ⚠️  Sin panorama (sin datos), el resto sigue igual")
+        else:
+            print("  ⚠️  Sin datos de panorama, el resto sigue igual")
+    except Exception as e:
+        print(f"  ⚠️  Panorama no disponible ({e})")
 
     print("PASO 5: OMITIDO — nada se envió a Telegram")
     print()
