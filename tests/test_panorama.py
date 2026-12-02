@@ -7,7 +7,7 @@ import os
 import sys
 import tempfile
 import unittest
-from datetime import timedelta
+from datetime import date, timedelta
 from unittest.mock import patch
 
 from PIL import Image
@@ -18,7 +18,12 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'src'))
 from src.clima import obtener_datos_panorama
 from src.formato import generar_caption_panorama
 from src.panorama_semanal import (
+    COLOR_FILA,
     COLOR_FONDO,
+    _grupos_semana,
+    _texto_presion,
+    _texto_resumen,
+    _tipo_icono_cielo,
     etiqueta_cielo,
     generar_panorama_semanal,
 )
@@ -51,6 +56,10 @@ def _det_ejemplo():
                                             350.0, 0.0, 0.0, 90.0],
             'surface_pressure_mean': [1018.0, 1013.0, 1016.0, 1016.0,
                                       1014.0, 1021.0, 1021.0, 1020.0],
+            'surface_pressure_max': [1023.0, 1018.0, 1021.0, 1021.0,
+                                     1019.0, 1026.0, 1026.0, 1025.0],
+            'surface_pressure_min': [1013.0, 1008.0, 1011.0, 1011.0,
+                                     1009.0, 1016.0, 1016.0, 1015.0],
         }
     }
 
@@ -71,7 +80,9 @@ def _gfs_ejemplo():
             ('precipitation_sum', 0.5, [0.0, 0.3, 0.0]),
             ('wind_speed_10m_max', 20.0, [18.0, 22.0, 20.0]),
             ('wind_direction_10m_dominant', 350.0, [340.0, 10.0, 0.0]),
-            ('surface_pressure_mean', 1020.0, [1019.0, 1021.0, 1020.0])]:
+            ('surface_pressure_mean', 1020.0, [1019.0, 1021.0, 1020.0]),
+            ('surface_pressure_max', 1022.0, [1021.0, 1023.0, 1022.0]),
+            ('surface_pressure_min', 1018.0, [1017.0, 1019.0, 1018.0])]:
         daily[var] = [control] * 11
         for m, valor in enumerate(miembros, start=1):
             arr = [control] * 11
@@ -92,7 +103,8 @@ def _panorama_ejemplo(n=10, con_huecos=False):
             dias.append({'fecha': fecha, 'max': None, 'min': None,
                          'codigo': None, 'prob_lluvia': None,
                          'viento_max': None, 'viento_dir': None,
-                         'presion': None, 'fuente': 'det'})
+                         'presion': None, 'presion_max': None,
+                         'presion_min': None, 'fuente': 'det'})
             continue
         dias.append({
             'fecha': fecha,
@@ -104,7 +116,43 @@ def _panorama_ejemplo(n=10, con_huecos=False):
             'viento_dir': [90.0, 90.0, 135.0, 90.0, 350.0, 0.0, 0.0,
                            90.0, 350.0, 45.0][i],
             'presion': 1018.0 - i,
+            'presion_max': 1023.0 - i,
+            'presion_min': 1013.0 - i,
             'fuente': 'det' if i < 7 else 'gfs',
+        })
+    return {'dias': dias}
+
+
+def _panorama_referencia():
+    """
+    Panorama con los datos de la muestra v2 aprobada (jueves 3 a
+    sábado 12 de diciembre de 2026), para probar grupos, resumen y
+    presión con fechas fijas (no depende del día en que corren los
+    tests).
+    """
+    dias = []
+    valores = [
+        # fecha, max, min, codigo, prob, viento, dir, pmax, pmin
+        (3, 27.0, 18.0, 45, 0, 8.0, 135.0, 1007.0, 1002.0),
+        (4, 28.0, 20.0, 45, 0, 8.0, 315.0, 1010.0, 1006.0),
+        (5, 29.0, 19.0, 45, 0, 8.0, 135.0, 1009.0, 1002.0),
+        (6, 29.0, 20.0, 45, 16, 12.0, 270.0, 1007.0, 1001.0),
+        (7, 26.0, 20.0, 51, 34, 10.0, 315.0, 1013.0, 1007.0),
+        (8, 24.0, 17.0, 3, 10, 7.0, 0.0, 1015.0, 1012.0),
+        (9, 27.0, 18.0, 3, 26, 6.0, 90.0, 1014.0, 1006.0),
+        (10, 22.0, 16.0, 63, 81, 11.0, 270.0, 1013.0, 1010.0),
+        (11, 23.0, 15.0, 80, 45, 10.0, 180.0, 1014.0, 1007.0),
+        (12, 24.0, 14.0, 3, 16, 9.0, 135.0, 1009.0, 1005.0),
+    ]
+    for (dia_mes, tmax, tmin, codigo, prob, viento, vdir,
+         pmax, pmin) in valores:
+        dias.append({
+            'fecha': date(2026, 12, dia_mes),
+            'max': tmax, 'min': tmin, 'codigo': codigo,
+            'prob_lluvia': prob, 'viento_max': viento,
+            'viento_dir': vdir, 'presion': (pmax + pmin) / 2,
+            'presion_max': pmax, 'presion_min': pmin,
+            'fuente': 'det' if dia_mes < 10 else 'gfs',
         })
     return {'dias': dias}
 
@@ -137,6 +185,12 @@ class TestObtenerDatosPanorama(unittest.TestCase):
         self.assertEqual(dias[7]['viento_max'], 20.0)
         self.assertEqual(dias[7]['viento_dir'], 0.0)
         self.assertEqual(dias[7]['presion'], 1020.0)
+        # Presión máx/mín: día 1 determinista (índice 1 del fixture)
+        self.assertEqual(dias[0]['presion_max'], 1018.0)
+        self.assertEqual(dias[0]['presion_min'], 1008.0)
+        # Día 8: mediana de los miembros GFS (máx 1022, mín 1018)
+        self.assertEqual(dias[7]['presion_max'], 1022.0)
+        self.assertEqual(dias[7]['presion_min'], 1018.0)
         self.assertIsNone(dias[7]['codigo'])
 
     @patch('src.clima._pedir_json_con_reintentos')
@@ -191,8 +245,44 @@ class TestGenerarPanorama(unittest.TestCase):
             self.assertEqual(salida, ruta)
             self.assertTrue(os.path.exists(ruta))
             with Image.open(ruta) as img:
-                self.assertEqual(img.size, (1400, 780))
+                self.assertEqual(img.size, (1400, 880))
                 self.assertEqual(img.mode, "RGB")
+
+    def test_panorama_grafica_lineas(self):
+        """La gráfica tiene línea roja de máxima, azul de mínima y
+        relleno entre ambas (v2)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            ruta = os.path.join(tmp, "panorama.png")
+            generar_panorama_semanal(_panorama_ejemplo(10), ruta)
+            with Image.open(ruta) as img:
+                region = img.crop((156, 240, 1372, 420)).convert("RGB")
+                datos = list(region.getdata())
+                rojos = sum(1 for px in datos
+                            if px[0] > 200 and 60 < px[1] < 130
+                            and 60 < px[2] < 130)
+                azules = sum(1 for px in datos
+                             if px[2] > 180 and px[0] < 130
+                             and 100 < px[1] < 200)
+                # Relleno: rojo acento al 17% sobre el fondo
+                relleno = sum(1 for px in datos
+                              if abs(px[0] - 46) <= 5
+                              and abs(px[1] - 24) <= 5
+                              and abs(px[2] - 42) <= 5)
+                self.assertGreater(rojos, 100)
+                self.assertGreater(azules, 100)
+                self.assertGreater(relleno, 500)
+
+    def test_panorama_iconos_cielo(self):
+        """La fila CIELO dibuja íconos (día 1: sol, despejado)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            ruta = os.path.join(tmp, "panorama.png")
+            generar_panorama_semanal(_panorama_ejemplo(10), ruta)
+            with Image.open(ruta) as img:
+                # Caja del ícono de la primera columna (centro 217)
+                region = img.crop((197, 462, 237, 502)).convert("RGB")
+                distintos = sum(1 for px in region.getdata()
+                                if px != COLOR_FILA)
+                self.assertGreater(distintos, 20)
 
     def test_panorama_7_dias(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -276,6 +366,95 @@ class TestLogosPanorama(unittest.TestCase):
                 rutas_logos=['/no/existe/logo.png'])
             self.assertEqual(salida, ruta)
             self.assertTrue(os.path.exists(ruta))
+
+
+class TestGruposSemana(unittest.TestCase):
+    """Encabezados ENTRE SEMANA / FIN DE SEMANA / PRÓXIMA SEMANA (v2)."""
+
+    def test_grupos_semana_referencia(self):
+        # Jueves 3 a sábado 12 de diciembre de 2026 (muestra aprobada)
+        grupos = _grupos_semana(_panorama_referencia()['dias'])
+        self.assertEqual(grupos, [
+            ("ENTRE SEMANA", 0, 1),
+            ("FIN DE SEMANA", 2, 3),
+            ("PRÓXIMA SEMANA", 4, 9),
+        ])
+
+    def test_grupos_semana_desde_lunes(self):
+        dias = [{'fecha': date(2026, 12, 7) + timedelta(days=i)}
+                for i in range(7)]
+        grupos = _grupos_semana(dias)
+        self.assertEqual(grupos, [
+            ("ENTRE SEMANA", 0, 4),
+            ("FIN DE SEMANA", 5, 6),
+        ])
+
+    def test_grupos_semana_sin_dias(self):
+        self.assertEqual(_grupos_semana([]), [])
+
+
+class TestResumenPie(unittest.TestCase):
+    """Línea de resumen al pie (v2): madrugada, lluvia y viento."""
+
+    def test_resumen_referencia(self):
+        resumen = _texto_resumen(_panorama_referencia()['dias'])
+        self.assertEqual(
+            resumen,
+            "MADRUGADAS: la más fresca será la del sábado 12, "
+            "con 14 °C. LLUVIA: el día más lluvioso será el jueves 10, "
+            "con 81%. VIENTO: lo más fuerte, 12 km/h el domingo 6.")
+
+    def test_resumen_sin_datos_vacio(self):
+        self.assertEqual(_texto_resumen([]), "")
+        dias = [{'fecha': date(2026, 12, 3), 'max': None, 'min': None,
+                 'prob_lluvia': None, 'viento_max': None}]
+        self.assertEqual(_texto_resumen(dias), "")
+
+    def test_resumen_solo_lluvia(self):
+        dias = [{'fecha': date(2026, 12, 3), 'max': None, 'min': None,
+                 'prob_lluvia': 70, 'viento_max': None}]
+        self.assertEqual(
+            _texto_resumen(dias),
+            "LLUVIA: el día más lluvioso será el jueves 3, con 70%.")
+
+
+class TestTextoPresion(unittest.TestCase):
+    """Fila PRESIÓN como par máx/mín (v2), con respaldos."""
+
+    def test_par_max_min(self):
+        self.assertEqual(
+            _texto_presion({'presion_max': 1007.0,
+                            'presion_min': 1002.0,
+                            'presion': 1005.0}),
+            "1007/1002")
+
+    def test_solo_media(self):
+        self.assertEqual(
+            _texto_presion({'presion_max': None, 'presion_min': None,
+                            'presion': 1018.0}),
+            "1018")
+
+    def test_sin_datos(self):
+        self.assertEqual(
+            _texto_presion({'presion_max': None, 'presion_min': None,
+                            'presion': None}),
+            "—")
+
+
+class TestTipoIconoCielo(unittest.TestCase):
+    """Ícono que corresponde a cada etiqueta de cielo (v2)."""
+
+    def test_tipos(self):
+        self.assertEqual(_tipo_icono_cielo("Niebla"), "niebla")
+        self.assertEqual(_tipo_icono_cielo("Despejado"), "sol")
+        self.assertEqual(_tipo_icono_cielo("Soleado"), "sol")
+        self.assertEqual(_tipo_icono_cielo("Nublado"), "nube")
+        self.assertEqual(_tipo_icono_cielo("Llovizna"), "llovizna")
+        self.assertEqual(_tipo_icono_cielo("Lluvia"), "lluvia")
+        self.assertEqual(_tipo_icono_cielo("Chubascos"), "chubascos")
+        self.assertEqual(_tipo_icono_cielo("Tormenta"), "tormenta")
+        self.assertEqual(_tipo_icono_cielo("Nieve"), "nieve")
+        self.assertIsNone(_tipo_icono_cielo("—"))
 
 
 class TestCaptionPanorama(unittest.TestCase):
