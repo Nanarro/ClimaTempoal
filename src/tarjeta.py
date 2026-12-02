@@ -258,7 +258,7 @@ def _dibujar_esferas_navidad(draw):
     fecha y el logo, para no tapar ningún texto.
     """
     colores = [(214, 38, 61), (46, 204, 113), (242, 201, 76)]
-    for i, x in enumerate((790, 860, 930, 1000)):
+    for i, x in enumerate((740, 810, 880, 950)):
         largo = 12 + (i % 3) * 7
         draw.line([x, 10, x, 10 + largo], fill=(120, 130, 145), width=1)
         draw.ellipse([x - 8, 10 + largo, x + 8, 10 + largo + 16],
@@ -290,20 +290,22 @@ def _fecha_tarjeta():
     return f"{dia} {ahora.day} {mes} {ahora.year}"
 
 
-def generar_tarjeta_diaria(datos, ruta_salida, ruta_logo=None, ensemble=None):
+def generar_tarjeta_diaria(datos, ruta_salida, ruta_logo=None, ensemble=None,
+                           rutas_logos=None):
     """
     Genera la tarjeta diaria de pronóstico y la guarda como PNG.
 
     Args:
         datos: Datos de Open-Meteo (dict con hourly/daily/current).
         ruta_salida: Ruta del PNG a generar.
-        ruta_logo: Ruta opcional del logo a mostrar en el encabezado.
+        ruta_logo: Ruta opcional del logo único a mostrar en el
+            encabezado (compatibilidad; se ignora si viene rutas_logos).
         ensemble: Dict opcional de la Ensemble API ECMWF. Si viene, el
             % de lluvia y la barra de confianza son reales (acuerdo
             entre miembros); si no, se usa la heurística de siempre.
-
-    Returns:
-        str: La ruta del PNG generado, o None si falló.
+        rutas_logos: Lista opcional de logos oficiales (PNG sin fondo)
+            a mostrar en el encabezado, de derecha a izquierda: el
+            primero queda pegado al borde derecho.
     """
     try:
         if not datos:
@@ -331,14 +333,35 @@ def generar_tarjeta_diaria(datos, ruta_salida, ruta_logo=None, ensemble=None):
         draw.text((28, 88), "TEMPOAL, VERACRUZ  •  MONITOREO PROTECCIÓN CIVIL",
                   font=fuente_sub, fill=COLOR_TEXTO_SUAVE)
 
-        # Logo del repo (si existe) a la derecha del encabezado
-        if ruta_logo and os.path.exists(ruta_logo):
+        # Logos oficiales en una tarjetita blanca en la esquina
+        # superior derecha: sobre el fondo oscuro no se leían bien,
+        # en blanco se ven como en el original. Si no vienen logos,
+        # cae al logo único de siempre.
+        rutas = (list(rutas_logos) if rutas_logos
+                 else ([ruta_logo] if ruta_logo else []))
+        logos = []
+        for ruta in rutas:
+            if not ruta or not os.path.exists(ruta):
+                continue
             try:
-                logo = Image.open(ruta_logo).convert("RGBA")
+                logo = Image.open(ruta).convert("RGBA")
                 logo.thumbnail((92, 92), Image.LANCZOS)
-                img.paste(logo, (ANCHO - 28 - logo.width, 30), logo)
+                logos.append(logo)
             except Exception as e:
                 logger.warning(f"No se pudo cargar el logo: {e}")
+        if logos:
+            pad = 12
+            gap = 10
+            ancho_tarjetita = (sum(l.width for l in logos)
+                               + gap * (len(logos) - 1) + 2 * pad)
+            x0 = ANCHO - 28 - ancho_tarjetita
+            draw.rounded_rectangle([x0, 20, ANCHO - 28, 132],
+                                   radius=12, fill=(255, 255, 255))
+            x = ANCHO - 28 - pad
+            for logo in logos:
+                x -= logo.width
+                img.paste(logo, (x, 30), logo)
+                x -= gap
 
         # Línea divisoria
         draw.line([28, 138, ANCHO - 28, 138], fill=COLOR_BORDE_PANEL, width=2)
