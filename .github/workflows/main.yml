@@ -7,6 +7,10 @@ on:
         description: 'Modo debug (verbose)'
         required: false
         default: 'false'
+      cumple_ariz:
+        description: 'Solo tarjeta especial del cumple de Ariz (sin reporte diario)'
+        required: false
+        default: 'false'
 
 jobs:
   reporte-clima:
@@ -39,6 +43,7 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          CUMPLE_ARIZ: ${{ inputs.cumple_ariz }}
           PYTHONUNBUFFERED: '1'
         run: |
           python main.py
