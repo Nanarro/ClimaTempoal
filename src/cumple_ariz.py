@@ -200,13 +200,13 @@ def resumir_cumple_ariz(datos_ensemble, hoy=None):
     prob_frio = round(100 * sum(v <= 15 for v in minimos_noche) / n)
     prob_muy_frio = round(100 * sum(v <= 12 for v in minimos_noche) / n)
     if noche["mediana"] <= 14 or prob_muy_frio >= 50:
-        veredicto = "HOY SÍ PINTA FRÍO"
+        veredicto = "ESA NOCHE SE VE FRÍA"
     elif noche["mediana"] <= 17 or prob_frio >= 35:
-        veredicto = "PINTA FRESCO, CON CHANCE DE FRÍO"
+        veredicto = "SE VE FRESCO Y PUEDE HACER FRÍO"
     elif noche["mediana"] <= 20:
-        veredicto = "PINTA FRESCO, NO FRÍO SEGURO"
+        veredicto = "SE VE FRESCO, SIN FRÍO FUERTE"
     else:
-        veredicto = "HOY NO PINTA FRÍO"
+        veredicto = "ESA NOCHE NO SE VE FRÍA"
 
     return {
         "fecha": fecha,
@@ -372,8 +372,7 @@ def generar_tarjeta_cumple_ariz(resumen, ruta_salida, ruta_foto=None):
         dias = resumen["dias_faltan"]
         cuenta = "¡ES HOY!" if dias == 0 else f"FALTAN {dias} DÍAS"
         draw.text((x, 222),
-                  f"{dia} {fecha.day} de {mes} · {cuenta} · "
-                  f"Ensemble GFS ({resumen['n_miembros']} miembros)",
+                  f"{dia} {fecha.day} de {mes} · {cuenta}",
                   font=_fuente(False, 24), fill=COLOR_SUAVE)
 
         # Veredicto en pastilla.
@@ -403,18 +402,25 @@ def generar_tarjeta_cumple_ariz(resumen, ruta_salida, ruta_foto=None):
             _texto_centrado(draw, (tx + 5, ty + 48, tx + ancho - 5, ty + 150),
                             temp, _fuente(True, 104 if noche else 88),
                             COLOR_TEXTO)
-            detalle = (f"probable {round(bloque['p25'])}–"
-                       f"{round(bloque['p75'])}°")
+            detalle = (f"entre {round(bloque['p25'])} "
+                       f"y {round(bloque['p75'])} grados")
             _texto_centrado(draw, (tx + 8, ty + 154, tx + ancho - 8, ty + 190),
-                            detalle, _fuente(False, 23), COLOR_SUAVE)
+                            detalle, _fuente(False, 20), COLOR_SUAVE)
             lluvia = bloque.get("prob_lluvia")
             texto_lluvia = (f"lluvia {lluvia}%" if lluvia is not None
                             else "lluvia sin dato")
             if noche:
-                texto_lluvia += (f" · mínima {round(resumen['minima_noche']['mediana'])}°")
-            _texto_centrado(draw, (tx + 8, ty + 196, tx + ancho - 8, ty + 238),
-                            texto_lluvia, _fuente(True, 23),
-                            COLOR_CIAN if noche else COLOR_SUAVE)
+                _texto_centrado(
+                    draw, (tx + 8, ty + 192, tx + ancho - 8, ty + 220),
+                    texto_lluvia, _fuente(True, 21), COLOR_CIAN)
+                _texto_centrado(
+                    draw, (tx + 8, ty + 218, tx + ancho - 8, ty + 248),
+                    f"lo más frío: {round(resumen['minima_noche']['mediana'])}°",
+                    _fuente(True, 20), COLOR_CIAN)
+            else:
+                _texto_centrado(
+                    draw, (tx + 8, ty + 196, tx + ancho - 8, ty + 238),
+                    texto_lluvia, _fuente(True, 23), COLOR_SUAVE)
 
         # Gráfica: distribución de la mínima de la noche.
         gx0, gy0, gx1, gy1 = x, 625, 1362, 928
@@ -422,11 +428,11 @@ def generar_tarjeta_cumple_ariz(resumen, ruta_salida, ruta_foto=None):
                                fill=(13, 25, 52, 225),
                                outline=COLOR_BORDE, width=2)
         draw.text((gx0 + 26, gy0 + 18),
-                  "¿QUÉ TAN FRÍA PUEDE SER LA NOCHE?",
+                  "¿QUÉ TAN FRÍA PUEDE PONERSE LA NOCHE?",
                   font=_fuente(True, 27), fill=COLOR_TEXTO)
         draw.text((gx0 + 26, gy0 + 54),
-                  f"Frío ≤15°: {resumen['prob_frio']}% · "
-                  f"Muy frío ≤12°: {resumen['prob_muy_frio']}%",
+                  f"15 grados o menos: {resumen['prob_frio']}% · "
+                  f"12 grados o menos: {resumen['prob_muy_frio']}%",
                   font=_fuente(False, 23), fill=COLOR_SUAVE)
         pares = resumen["distribucion_noche"]
         etiqueta_top = resumen["mas_probable_noche"][0]
@@ -452,21 +458,31 @@ def generar_tarjeta_cumple_ariz(resumen, ruta_salida, ruta_foto=None):
             _texto_centrado(draw, (cx - grupo / 2, base_y - altura - 34,
                                    cx + grupo / 2, base_y - altura - 4),
                             f"{pct}%", _fuente(True, 19), COLOR_TEXTO)
+            etiqueta_visible = {
+                "≤0°": "0° o menos",
+                "≥21°": "21° o más",
+            }.get(etiqueta, etiqueta)
             _texto_centrado(draw, (cx - grupo / 2, base_y + 8,
                                    cx + grupo / 2, base_y + 38),
-                            etiqueta, _fuente(False, 18),
+                            etiqueta_visible,
+                            _fuente(False, 15 if len(etiqueta_visible) > 6 else 18),
                             COLOR_DORADO if etiqueta == etiqueta_top
                             else COLOR_SUAVE)
         draw.line([(plot_x0, base_y), (plot_x1, base_y)],
                   fill=COLOR_BORDE, width=2)
 
         hora = obtener_hora_mexico().strftime("%H:%M")
-        draw.text((x, 958),
-                  "A esta distancia es una pista, no una promesa: "
-                  "la noche puede cambiar.",
+        if dias == 0:
+            aviso = "Es el pronóstico de hoy; aun así, el clima puede cambiar."
+        elif dias == 1:
+            aviso = "Falta un día; todavía puede cambiar un poco."
+        else:
+            aviso = (f"Todavía faltan {dias} días, así que esto "
+                     "puede cambiar.")
+        draw.text((x, 958), aviso,
                   font=_fuente(False, 23), fill=COLOR_SUAVE)
         draw.text((x, 990),
-                  f"Open-Meteo · Ensemble GFS · Generado {hora} h · "
+                  f"Datos de Open-Meteo · Hecho a las {hora} · "
                   "Especial aparte de Protección Civil",
                   font=_fuente(False, 20), fill=(145, 165, 198))
 
@@ -481,35 +497,94 @@ def generar_tarjeta_cumple_ariz(resumen, ruta_salida, ruta_foto=None):
 
 
 def generar_caption_cumple_ariz(resumen, interpretacion=None):
-    """Caption de Telegram para la tarjeta especial (máx. 1000 caracteres)."""
+    """Caption de Telegram en palabras simples (máx. 1000 caracteres).
+
+    La información importante va escrita de forma directa, sin símbolos
+    raros ni palabras técnicas. La frase opcional de Gemini solo puede
+    cerrar con un consejo amable; si falta, el texto queda completo.
+    """
     if not resumen:
-        return "🎂 <b>¿FRÍO EN EL CUMPLE DE ARIZ?</b>"
+        return "🎂 <b>¿Habrá frío en el cumple de Ariz?</b>"
+
     bloques = resumen["bloques"]
+    fecha = resumen["fecha"]
+    dias = resumen["dias_faltan"]
+    dia = DIAS_ESP.get(fecha.strftime("%A"), "").lower()
+    mes = MESES_ESP.get(fecha.month, "").lower()
+    fecha_texto = f"{dia} {fecha.day} de {mes}".strip()
+
+    if dias == 0:
+        intro = f"Hoy es {fecha_texto}, el cumple de Ariz. Así se ve el clima:"
+        cierre_fecha = "Es el pronóstico de hoy; aun así, el clima puede cambiar."
+    elif dias == 1:
+        intro = f"Mañana es {fecha_texto}, el cumple de Ariz. Así se ve el clima:"
+        cierre_fecha = "Falta un día; todavía puede cambiar un poco."
+    else:
+        intro = (f"Todavía faltan {dias} días para el cumple de Ariz, "
+                 f"el {fecha_texto}. Por ahora, el clima se ve así:")
+        cierre_fecha = (f"Como todavía faltan {dias} días, esto puede "
+                        "cambiar. Lo seguiremos viendo conforme se acerque "
+                        "la fecha.")
+
+    noche = bloques["noche"]["mediana"]
+    if noche <= 14 or resumen["prob_muy_frio"] >= 50:
+        conclusion = ("En palabras simples: esa noche sí se ve fría. "
+                      "Conviene llevar una chamarra abrigadora.")
+    elif noche <= 17 or resumen["prob_frio"] >= 35:
+        conclusion = ("En palabras simples: se ve fresco y sí puede hacer "
+                      "frío. Una chamarra ligera es buena idea.")
+    elif noche <= 20:
+        conclusion = ("En palabras simples: se ve fresco, pero no un frío "
+                      "fuerte. Con una chamarra ligera basta por ahora.")
+    else:
+        conclusion = ("En palabras simples: no se ve frío esa noche. "
+                      "Ropa ligera y, por si acaso, una chamarra delgada.")
+
+    def lluvia_texto(clave):
+        valor = bloques[clave].get("prob_lluvia")
+        return "sin dato" if valor is None else f"{valor}%"
+
+    lluvias = [bloques[clave].get("prob_lluvia")
+               for clave in ("manana", "tarde", "noche")]
+    lluvias_conocidas = [valor for valor in lluvias if valor is not None]
+    if not lluvias_conocidas:
+        frase_lluvia = "De la lluvia todavía no hay un dato claro."
+    elif max(lluvias_conocidas) <= 20:
+        frase_lluvia = "La lluvia se ve poco probable."
+    elif max(lluvias_conocidas) < 50:
+        frase_lluvia = "Hay algo de posibilidad de lluvia."
+    else:
+        frase_lluvia = "Sí hay bastante posibilidad de lluvia."
+
     lineas = [
-        "🎂❄️ <b>¿HABRÁ FRÍO EN EL CUMPLE DE ARIZ?</b>",
+        "🎂 <b>¿Habrá frío en el cumple de Ariz?</b>",
         "",
-        (f"🌤️ Por la mañana <b>{round(bloques['manana']['mediana'])}°</b> · "
-         f"☀️ Tarde <b>{round(bloques['tarde']['mediana'])}°</b> · "
-         f"🌙 Noche <b>{round(bloques['noche']['mediana'])}°</b>"),
-        (f"La mínima probable de la noche ronda "
-         f"<b>{round(resumen['minima_noche']['mediana'])} °C</b>. "
-         f"Probabilidad de frío (≤15 °C): <b>{resumen['prob_frio']}%</b>; "
-         f"muy frío (≤12 °C): <b>{resumen['prob_muy_frio']}%</b>."),
+        intro,
+        "",
+        (f"🌤️ Por la mañana: unos <b>{round(bloques['manana']['mediana'])} "
+         "grados</b>."),
+        (f"☀️ En la tarde: unos <b>{round(bloques['tarde']['mediana'])} "
+         "grados</b>."),
+        (f"🌙 En la noche: unos <b>{round(bloques['noche']['mediana'])} "
+         "grados</b>, y lo más frío podría ser cerca de "
+         f"<b>{round(resumen['minima_noche']['mediana'])} grados</b>."),
+        "",
+        (f"Hay <b>{resumen['prob_frio']}%</b> de posibilidad de que la "
+         "noche baje a 15 grados o menos, y "
+         f"<b>{resumen['prob_muy_frio']}%</b> de que baje a 12 grados "
+         "o menos."),
+        conclusion,
+        "",
+        (f"{frase_lluvia} Por la mañana {lluvia_texto('manana')}, "
+         f"en la tarde {lluvia_texto('tarde')} y en la noche "
+         f"{lluvia_texto('noche')}."),
+        "",
+        cierre_fecha + " 🎈",
     ]
-    texto = str(interpretacion).strip() if interpretacion else ""
-    if texto:
-        lineas.extend(["", texto])
-    lineas.extend([
-        "",
-        (f"Faltan {resumen['dias_faltan']} días: es una pista del "
-         "ensemble GFS, no una promesa. 🎈"),
-    ])
+
     caption = "\n".join(lineas)
-    if len(caption) <= 1000:
-        return caption
-    # Recorta solo la interpretación si hiciera falta.
-    sin_texto = "\n".join(lineas[:4] + lineas[-2:])
-    if not texto or len(sin_texto) > 1000:
-        return sin_texto[:1000]
-    espacio = 1000 - len(sin_texto) - 2
-    return sin_texto + "\n\n" + texto[:espacio].rsplit(" ", 1)[0] + "…"
+    texto = " ".join(str(interpretacion).split()) if interpretacion else ""
+    if texto and len(caption) + len(texto) + 2 <= 1000:
+        # La frase amable va antes del aviso de la fecha.
+        caption = "\n".join(lineas[:-2] + ["", texto, "", lineas[-1]])
+    return caption[:1000]
