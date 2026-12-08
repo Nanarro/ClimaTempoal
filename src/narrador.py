@@ -850,40 +850,59 @@ def obtener_interpretacion_navidad(datos_navidad, api_key=None,
 # ---------------------------------------------------------------------------
 
 def construir_prompt_cumple_ariz(resumen):
-    """Prompt para leer la tarjeta especial con tono festivo y honesto."""
+    """Prompt para una frase amable y simple sobre el cumple de Ariz."""
     resumen = resumen or {}
     bloques = resumen.get('bloques') or {}
     if not bloques:
         return ""
-    lineas = [
-        "Pronóstico especial para Tempoal el 29 de diciembre, "
-        "cumpleaños de Ariz, según el ensemble GFS "
-        f"({resumen.get('n_miembros', 31)} miembros):",
-    ]
-    for clave in ("manana", "tarde", "noche"):
-        bloque = bloques.get(clave) or {}
-        lineas.append(
-            f"- {bloque.get('etiqueta', clave)}: mediana "
-            f"{bloque.get('mediana')} °C, rango probable "
-            f"{bloque.get('p25')}–{bloque.get('p75')} °C, "
-            f"lluvia {bloque.get('prob_lluvia')}%.")
-    minima = resumen.get('minima_noche') or {}
-    lineas.append(
-        f"- Mínima probable de la noche: {minima.get('mediana')} °C. "
-        f"Probabilidad de frío (15 °C o menos): "
-        f"{resumen.get('prob_frio')}%. Muy frío (12 °C o menos): "
-        f"{resumen.get('prob_muy_frio')}%.")
-    lineas.append(
-        f"- Faltan {resumen.get('dias_faltan')} días, así que la "
-        "incertidumbre todavía es alta.")
-    lineas.append("")
-    lineas.append(
-        "Escribe 2 líneas cortas en español, festivas pero honestas, "
-        "respondiendo si habrá frío en el cumpleaños de Ariz. Destaca "
-        "la noche, usa SOLO estos números, no inventes fenómenos ni "
-        "récords, no escribas años y no saludes. Puedes cerrar con una "
-        "recomendación breve de ropa según la probabilidad de frío.")
-    return "\n".join(lineas)
+    dias = resumen.get('dias_faltan')
+    if dias == 0:
+        momento = "El cumpleaños es hoy."
+        saludo = "Puedes sonar festivo, pero no saludes."
+    elif dias == 1:
+        momento = "El cumpleaños es mañana."
+        saludo = "No felicites todavía y no saludes."
+    else:
+        momento = f"Todavía faltan {dias} días para el cumpleaños."
+        saludo = "No felicites todavía y no saludes."
+
+    return "\n".join([
+        "Datos simples del clima en Tempoal para el cumpleaños de Ariz:",
+        f"- Por la mañana: unos {round(bloques['manana']['mediana'])} grados.",
+        f"- En la tarde: unos {round(bloques['tarde']['mediana'])} grados.",
+        f"- En la noche: unos {round(bloques['noche']['mediana'])} grados.",
+        f"- {momento}",
+        "",
+        "Escribe una sola frase corta, bonita y fácil de entender, "
+        "como consejo para disfrutar esa noche. No repitas números ni "
+        "porcentajes. No uses palabras técnicas ni símbolos raros. "
+        f"{saludo} No inventes lluvia, viento ni ningún fenómeno.",
+    ])
+
+
+def validar_interpretacion_cumple_ariz(texto, resumen):
+    """Acepta solo una frase simple, sin tecnicismos ni felicitación temprana."""
+    if not texto or not str(texto).strip():
+        return False
+    texto = " ".join(str(texto).split())
+    if len(texto) > 180:
+        return False
+    if any(caracter.isdigit() for caracter in texto):
+        return False
+    if any(simbolo in texto for simbolo in ("%", "≤", "≥", "°")):
+        return False
+    normalizado = _sin_acentos(texto.lower())
+    palabras_tecnicas = (
+        "ensemble", "gfs", "minima", "probabilidad", "incertidumbre",
+        "mediana", "percentil", "modelo", "pronostico",
+    )
+    if any(palabra in normalizado for palabra in palabras_tecnicas):
+        return False
+    dias = (resumen or {}).get("dias_faltan")
+    if dias is None or dias > 0:
+        if "felicidades" in normalizado or "feliz cumple" in normalizado:
+            return False
+    return True
 
 
 def obtener_interpretacion_cumple_ariz(resumen, api_key=None,
@@ -905,15 +924,7 @@ def obtener_interpretacion_cumple_ariz(resumen, api_key=None,
                               groq_api_key=llave_groq)
         if not texto:
             return None
-        fecha = resumen.get('fecha')
-        fechas = []
-        if fecha is not None:
-            for delta in (-1, 0, 1):
-                try:
-                    fechas.append((fecha + timedelta(days=delta)).isoformat())
-                except (AttributeError, TypeError):
-                    continue
-        if validar_narrativa(texto, fechas):
+        if validar_interpretacion_cumple_ariz(texto, resumen):
             logger.info("✅ Cumple Ariz: interpretación lista")
             return texto.strip()
         logger.warning("🤖 Cumple Ariz: el texto no pasó la validación")
