@@ -846,6 +846,84 @@ def obtener_interpretacion_navidad(datos_navidad, api_key=None,
 
 
 # ---------------------------------------------------------------------------
+# Interpretación especial: cumpleaños de Ariz (29 de diciembre)
+# ---------------------------------------------------------------------------
+
+def construir_prompt_cumple_ariz(resumen):
+    """Prompt para leer la tarjeta especial con tono festivo y honesto."""
+    resumen = resumen or {}
+    bloques = resumen.get('bloques') or {}
+    if not bloques:
+        return ""
+    lineas = [
+        "Pronóstico especial para Tempoal el 29 de diciembre, "
+        "cumpleaños de Ariz, según el ensemble GFS "
+        f"({resumen.get('n_miembros', 31)} miembros):",
+    ]
+    for clave in ("manana", "tarde", "noche"):
+        bloque = bloques.get(clave) or {}
+        lineas.append(
+            f"- {bloque.get('etiqueta', clave)}: mediana "
+            f"{bloque.get('mediana')} °C, rango probable "
+            f"{bloque.get('p25')}–{bloque.get('p75')} °C, "
+            f"lluvia {bloque.get('prob_lluvia')}%.")
+    minima = resumen.get('minima_noche') or {}
+    lineas.append(
+        f"- Mínima probable de la noche: {minima.get('mediana')} °C. "
+        f"Probabilidad de frío (15 °C o menos): "
+        f"{resumen.get('prob_frio')}%. Muy frío (12 °C o menos): "
+        f"{resumen.get('prob_muy_frio')}%.")
+    lineas.append(
+        f"- Faltan {resumen.get('dias_faltan')} días, así que la "
+        "incertidumbre todavía es alta.")
+    lineas.append("")
+    lineas.append(
+        "Escribe 2 líneas cortas en español, festivas pero honestas, "
+        "respondiendo si habrá frío en el cumpleaños de Ariz. Destaca "
+        "la noche, usa SOLO estos números, no inventes fenómenos ni "
+        "récords, no escribas años y no saludes. Puedes cerrar con una "
+        "recomendación breve de ropa según la probabilidad de frío.")
+    return "\n".join(lineas)
+
+
+def obtener_interpretacion_cumple_ariz(resumen, api_key=None,
+                                       modelo=MODELO_GEMINI,
+                                       groq_api_key=None):
+    """Lectura Gemini/Groq de la tarjeta especial; None si falla."""
+    try:
+        if not resumen or not resumen.get('bloques'):
+            return None
+        llave = (api_key or os.environ.get("GEMINI_API_KEY") or "").strip()
+        if not llave:
+            logger.info("🤖 Cumple Ariz: sin llave GEMINI_API_KEY, se omite")
+            return None
+        llave_groq = (groq_api_key
+                      or os.environ.get("GROQ_API_KEY") or "").strip()
+        prompt = construir_prompt_cumple_ariz(resumen)
+        texto = llamar_gemini(prompt, llave, modelo,
+                              etiqueta="Cumple Ariz",
+                              groq_api_key=llave_groq)
+        if not texto:
+            return None
+        fecha = resumen.get('fecha')
+        fechas = []
+        if fecha is not None:
+            for delta in (-1, 0, 1):
+                try:
+                    fechas.append((fecha + timedelta(days=delta)).isoformat())
+                except (AttributeError, TypeError):
+                    continue
+        if validar_narrativa(texto, fechas):
+            logger.info("✅ Cumple Ariz: interpretación lista")
+            return texto.strip()
+        logger.warning("🤖 Cumple Ariz: el texto no pasó la validación")
+        return None
+    except Exception as e:
+        logger.warning(f"🤖 Cumple Ariz: error inesperado ({e})")
+        return None
+
+
+# ---------------------------------------------------------------------------
 # Explicación de las alertas en palabras simples
 # ---------------------------------------------------------------------------
 
