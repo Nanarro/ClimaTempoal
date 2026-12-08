@@ -12,7 +12,10 @@ from src.cumple_ariz import (  # noqa: E402
     generar_tarjeta_cumple_ariz,
     resumir_cumple_ariz,
 )
-from src.narrador import construir_prompt_cumple_ariz  # noqa: E402
+from src.narrador import (  # noqa: E402
+    construir_prompt_cumple_ariz,
+    validar_interpretacion_cumple_ariz,
+)
 
 
 def datos_sinteticos():
@@ -82,17 +85,32 @@ class TestCumpleAriz(unittest.TestCase):
                 generar_tarjeta_cumple_ariz(resumen, ruta), ruta)
             self.assertGreater(os.path.getsize(ruta), 10000)
         caption = generar_caption_cumple_ariz(
-            resumen, "La noche pinta fresca, con chamarra ligera.")
-        self.assertIn("CUMPLE DE ARIZ", caption)
+            resumen, "La noche se ve fresca, con chamarra ligera.")
+        self.assertIn("cumple de Ariz", caption)
+        self.assertIn("Todavía faltan 22 días", caption)
+        self.assertIn("15 grados o menos", caption)
+        self.assertIn("En palabras simples", caption)
+        self.assertNotIn("Felicidades", caption)
+        self.assertNotIn("≤", caption)
+        self.assertNotIn("ensemble", caption.lower())
+        self.assertNotIn("GFS", caption)
+        self.assertNotIn("mínima", caption.lower())
         self.assertLessEqual(len(caption), 1000)
 
     def test_prompt_usa_solo_resumen(self):
         resumen = resumir_cumple_ariz(
             datos_sinteticos(), hoy=date(2026, 12, 7))
         prompt = construir_prompt_cumple_ariz(resumen)
-        self.assertIn("29 de diciembre", prompt)
-        self.assertIn("Probabilidad de frío", prompt)
+        self.assertIn("Todavía faltan 22 días", prompt)
+        self.assertIn("No felicites todavía", prompt)
+        self.assertIn("No uses palabras técnicas", prompt)
         self.assertNotIn("2026", prompt)
+        self.assertTrue(validar_interpretacion_cumple_ariz(
+            "Lleva una chamarra ligera y disfruta la noche.", resumen))
+        self.assertFalse(validar_interpretacion_cumple_ariz(
+            "¡Felicidades a Ariz! La mínima será de 17 grados.", resumen))
+        self.assertFalse(validar_interpretacion_cumple_ariz(
+            "El ensemble marca frío.", resumen))
 
 
 if __name__ == "__main__":
