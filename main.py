@@ -17,8 +17,14 @@ from src.clima import (
     obtener_datos_climaticos,
     obtener_condiciones_actuales,
     obtener_datos_ensemble,
+    obtener_datos_ensemble_cumple_ariz,
     obtener_datos_ensemble_navidad,
     obtener_datos_panorama,
+)
+from src.cumple_ariz import (
+    generar_caption_cumple_ariz,
+    generar_tarjeta_cumple_ariz,
+    resumir_cumple_ariz,
 )
 from src.alertas import analizar_riesgos_climaticos, detectar_eventos_especiales
 from src.formato import (
@@ -29,6 +35,7 @@ from src.formato import (
 )
 from src.narrador import (
     obtener_explicacion_alertas,
+    obtener_interpretacion_cumple_ariz,
     obtener_interpretacion_navidad,
     obtener_narrativa_dia,
     obtener_narrativa_semanal,
@@ -43,8 +50,49 @@ from src.tarjeta import generar_tarjeta_diaria
 from src.telegram_bot import enviar_mensaje_telegram, enviar_foto_telegram, validar_configuracion_telegram
 from src.utils import logger, obtener_hora_mexico
 
+def ejecutar_cumple_ariz():
+    """Modo especial ocasional: solo la tarjeta del cumple de Ariz.
+
+    No envía el reporte de Protección Civil. Se activa únicamente con
+    CUMPLE_ARIZ=1 (input manual del workflow), nunca en la corrida
+    diaria de las 06:00.
+    """
+    logger.info("\n🎂 MODO ESPECIAL: cumpleaños de Ariz")
+    if not validar_configuracion_telegram():
+        logger.error("❌ Configuración inválida. Abortando.")
+        return 1
+    datos = obtener_datos_ensemble_cumple_ariz()
+    resumen = resumir_cumple_ariz(datos) if datos else None
+    if not resumen:
+        logger.error("❌ Sin datos ensemble para el 29 de diciembre")
+        return 1
+    interpretacion = None
+    try:
+        interpretacion = obtener_interpretacion_cumple_ariz(
+            resumen, groq_api_key=os.environ.get("GROQ_API_KEY"))
+    except Exception as e:
+        logger.warning(f"⚠️  Interpretación cumple Ariz no disponible ({e})")
+    base = os.path.dirname(__file__)
+    ruta_foto = os.path.join(base, 'assets', 'cumple_ariz.jpg')
+    ruta_tarjeta = generar_tarjeta_cumple_ariz(
+        resumen, "tarjeta_cumple_ariz.png",
+        ruta_foto=ruta_foto if os.path.exists(ruta_foto) else None)
+    if not ruta_tarjeta:
+        logger.error("❌ No se pudo generar la tarjeta del cumple de Ariz")
+        return 1
+    caption = generar_caption_cumple_ariz(resumen, interpretacion)
+    if enviar_foto_telegram(ruta_tarjeta, caption):
+        logger.info("✅ Tarjeta cumple Ariz enviada")
+        return 0
+    logger.error("❌ No se pudo enviar la tarjeta del cumple de Ariz")
+    return 1
+
+
 def main():
     """Función principal del sistema"""
+    if os.environ.get("CUMPLE_ARIZ", "").strip().lower() in (
+            "1", "true", "si", "sí", "yes"):
+        sys.exit(ejecutar_cumple_ariz())
     
     logger.info("=" * 60)
     logger.info("🚀 INICIANDO MONITOR CIVIL TEMPOAL v2.0")
