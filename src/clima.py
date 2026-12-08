@@ -125,6 +125,40 @@ def obtener_datos_ensemble_navidad(max_reintentos=3, timeout=25):
                 f"{len(daily['time'])} días)")
     return data
 
+def obtener_datos_ensemble_cumple_ariz(max_reintentos=3, timeout=25):
+    """
+    Ensemble GFS horario para la tarjeta especial del cumpleaños de
+    Ariz (29 de diciembre). Solo se pide cuando el workflow se dispara
+    en modo especial; nunca forma parte de la corrida diaria.
+    """
+    logger.info("🛰️  Conectando con el ensemble GFS (cumple Ariz)...")
+    params = {
+        "latitude": LAT,
+        "longitude": LON,
+        "hourly": ["temperature_2m", "apparent_temperature",
+                   "precipitation", "wind_speed_10m"],
+        "daily": ["temperature_2m_max", "temperature_2m_min",
+                  "precipitation_sum"],
+        "models": MODELO_ENSEMBLE_NAVIDAD,
+        "timezone": "America/Mexico_City",
+        "forecast_days": 35,
+    }
+    data = _pedir_json_con_reintentos(
+        URL_ENSEMBLE, params, max_reintentos, timeout,
+        "ensemble GFS cumple Ariz")
+    if not data:
+        return None
+    hourly = data.get('hourly') or {}
+    if not hourly.get('time') or not any(
+            k.startswith('temperature_2m_member') for k in hourly):
+        logger.error("❌ Ensemble GFS cumple Ariz sin datos por miembro")
+        return None
+    n_miembros = 1 + sum(1 for k in hourly
+                         if k.startswith('temperature_2m_member'))
+    logger.info(f"✅ Ensemble cumple Ariz recibido ({n_miembros} miembros)")
+    return data
+
+
 # Panorama semanal: 10 días desde mañana (el miércoles se publica
 # junto al reporte diario). Los primeros 7 días salen del pronóstico
 # determinista (el mismo modelo del reporte diario) y los días 8-10
