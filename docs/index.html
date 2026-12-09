@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Monitor del clima en Tempoal, Veracruz, con datos de Open-Meteo y archivo de tarjetas diarias de ClimaTempoal.">
+  <meta name="description" content="El clima de Tempoal, Veracruz, contado en palabras claras, con la tarjeta de cada mañana.">
   <meta name="theme-color" content="#0b1526">
-  <title>ClimaTempoal · Monitor del clima en Tempoal, Veracruz</title>
+  <title>ClimaTempoal · El clima de Tempoal en palabras claras</title>
   <link rel="icon" href="assets/climattempoal.jpg" type="image/jpeg">
   <script>
     (() => {
@@ -32,7 +32,7 @@
         </span>
         <span class="brand-text">
           <strong>ClimaTempoal</strong>
-          <span>Monitor del clima en Tempoal, Veracruz</span>
+          <span>El clima de Tempoal, en palabras claras</span>
         </span>
       </a>
 
@@ -48,13 +48,7 @@
     </div>
   </header>
 
-  <div class="status-bar">
-    <div class="container status-inner" aria-live="polite">
-      <span class="status-dot" id="status-dot" aria-hidden="true"></span>
-      <p id="status-text">Cargando datos del clima · actualización automática cada 10 minutos</p>
-      <p class="status-times" id="status-times"></p>
-    </div>
-  </div>
+  <p class="visually-hidden" id="status-live" aria-live="polite"></p>
 
   <main class="container" id="contenido">
     <div class="notice" id="weather-notice" role="status" hidden></div>
@@ -67,7 +61,8 @@
           <div class="current-photo-top">
             <div>
               <p class="live-label"><span class="live-dot" aria-hidden="true"></span>AL MOMENTO</p>
-              <h1 id="ahora-title">Clima actual en Tempoal</h1>
+              <p class="current-data-time" id="current-data-time">Se renueva cada 10 minutos</p>
+              <h1 id="ahora-title">Así está Tempoal ahora</h1>
             </div>
             <button class="whatsapp-button" id="whatsapp-card-button" type="button" disabled aria-label="Generar tarjeta para WhatsApp" title="Generar tarjeta para WhatsApp">
               <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><path d="m8.6 10.7 6.8-4.4M8.6 13.3l6.8 4.4"></path></svg>
@@ -79,15 +74,16 @@
           </div>
           <p class="current-condition-strip"><span id="current-condition">Cargando condición…</span></p>
         </div>
-        <div class="interpretation-note">
+        <div class="interpretation-panel">
+          <h2>En palabras simples</h2>
           <p class="current-summary" id="current-summary">Estamos consultando la información más reciente disponible.</p>
-          <p class="summary-source" id="summary-source">Resumen automático de la web</p>
+          <p class="summary-source" id="summary-source">Resumen hecho en la página con los datos de Open-Meteo</p>
         </div>
       </article>
 
       <aside class="card sun-card" aria-labelledby="sol-title">
-        <p class="eyebrow">Hoy</p>
-        <h2 id="sol-title">Sol e índice UV</h2>
+        <p class="eyebrow">El sol de hoy</p>
+        <h2 id="sol-title">Amanecer, atardecer y sol</h2>
         <dl class="sun-list">
           <div>
             <dt>
@@ -118,9 +114,9 @@
     <section class="today-section" aria-labelledby="hoy-title">
       <div class="section-heading section-heading-row">
         <div>
-          <p class="eyebrow">Hoy en Tempoal</p>
+          <p class="eyebrow">Así viene el día</p>
           <h2 id="hoy-title">Por la mañana, tarde y noche</h2>
-          <p class="section-copy">El pronóstico de hoy en tres momentos, como en la tarjeta diaria de Telegram.</p>
+          <p class="section-copy">La misma tarjeta de cada mañana, para ver de un vistazo cómo se mueve el día.</p>
         </div>
       </div>
       <div class="today-blocks" id="today-blocks">
@@ -131,8 +127,8 @@
     <section aria-labelledby="metricas-title">
       <div class="section-heading section-heading-row">
         <div>
-          <p class="eyebrow">Condiciones actuales</p>
-          <h2 id="metricas-title">Mediciones principales</h2>
+          <p class="eyebrow">Para salir de casa</p>
+          <h2 id="metricas-title">Lo que se siente afuera</h2>
         </div>
       </div>
       <div class="metrics-grid">
@@ -172,8 +168,8 @@
     <section class="card chart-card" aria-labelledby="horas-title">
       <div class="section-heading section-heading-row">
         <div>
-          <p class="eyebrow">Pronóstico por hora</p>
-          <h2 id="horas-title">Próximas 24 horas</h2>
+          <p class="eyebrow">Las próximas horas</p>
+          <h2 id="horas-title">Cómo va cambiando el día</h2>
         </div>
         <div class="chart-legend" aria-hidden="true">
           <span><i class="legend-line"></i>Temperatura</span>
@@ -189,8 +185,8 @@
     <section aria-labelledby="dias-title">
       <div class="section-heading section-heading-row">
         <div>
-          <p class="eyebrow">Pronóstico extendido</p>
-          <h2 id="dias-title">Próximos 7 días</h2>
+          <p class="eyebrow">La semana que viene</p>
+          <h2 id="dias-title">Día por día</h2>
         </div>
       </div>
       <div class="daily-grid" id="daily-grid">
@@ -201,9 +197,9 @@
     <section class="archive-section" aria-labelledby="archivo-title">
       <div class="section-heading section-heading-row">
         <div>
-          <p class="eyebrow">Archivo diario</p>
-          <h2 id="archivo-title">Tarjetas enviadas a Telegram</h2>
-          <p class="section-copy">Aquí se guardará únicamente la tarjeta de cada envío, sin el texto completo del reporte.</p>
+          <p class="eyebrow">Para guardar</p>
+          <h2 id="archivo-title">Las tarjetas de cada mañana</h2>
+          <p class="section-copy">Aquí queda la tarjeta que llega a Telegram, para volver a verla cuando haga falta.</p>
         </div>
       </div>
       <div id="archive-content">
@@ -216,9 +212,9 @@
     <div class="container footer-inner">
       <div>
         <strong>ClimaTempoal</strong>
-        <p>Información para Tempoal, Veracruz. Datos meteorológicos de <a href="https://open-meteo.com/" rel="noopener noreferrer">Open-Meteo</a>.</p>
+        <p>Hecho para la gente de Tempoal, Veracruz, con datos de <a href="https://open-meteo.com/" rel="noopener noreferrer">Open-Meteo</a>.</p>
       </div>
-      <p>El monitor se actualiza automáticamente cada 10 minutos para cuidar el servicio de datos.</p>
+      <p>La página se renueva sola cada 10 minutos.</p>
     </div>
   </footer>
 
@@ -236,12 +232,12 @@
 
   <dialog class="card-dialog share-dialog" id="share-dialog" aria-labelledby="share-dialog-title">
     <div class="dialog-header">
-      <h2 id="share-dialog-title">Tarjeta para WhatsApp</h2>
+      <h2 id="share-dialog-title">La tarjeta de hoy</h2>
       <button class="icon-button dialog-close" id="close-share-button" type="button" aria-label="Cerrar vista previa">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"></path></svg>
       </button>
     </div>
-    <img class="share-preview" id="share-preview" alt="Vista previa de la tarjeta del clima actual para WhatsApp">
+    <img class="share-preview" id="share-preview" alt="Vista previa completa de la tarjeta diaria de ClimaTempoal">
     <p class="share-status" id="share-status" role="status" aria-live="polite"></p>
     <div class="share-actions">
       <button class="share-primary-button" id="share-button" type="button">
