@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Monitor del clima en Tempoal, Veracruz, con datos de Open-Meteo y archivo de tarjetas diarias de ClimaTempoal.">
-  <meta name="theme-color" content="#0b5cad">
+  <meta name="theme-color" content="#0b1526">
   <title>ClimaTempoal · Monitor del clima en Tempoal, Veracruz</title>
   <link rel="icon" href="assets/climattempoal.jpg" type="image/jpeg">
   <script>
@@ -61,26 +61,28 @@
 
     <section class="hero-grid" aria-labelledby="ahora-title">
       <article class="card current-card">
-        <div class="section-heading current-heading">
-          <div>
-            <p class="live-label"><span class="live-dot" aria-hidden="true"></span>TIEMPO ACTUAL · EN VIVO</p>
-            <h1 id="ahora-title">Clima actual en Tempoal</h1>
+        <div class="current-photo-panel" id="current-panel">
+          <img class="current-photo" id="current-photo" src="assets/fondos/despejado.jpg" alt="Foto del cielo según el clima actual en Tempoal">
+          <div class="current-photo-shade" aria-hidden="true"></div>
+          <div class="current-photo-top">
+            <div>
+              <p class="live-label"><span class="live-dot" aria-hidden="true"></span>AL MOMENTO</p>
+              <h1 id="ahora-title">Clima actual en Tempoal</h1>
+            </div>
+            <button class="whatsapp-button" id="whatsapp-card-button" type="button" disabled aria-label="Generar tarjeta para WhatsApp" title="Generar tarjeta para WhatsApp">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><path d="m8.6 10.7 6.8-4.4M8.6 13.3l6.8 4.4"></path></svg>
+            </button>
           </div>
-          <button class="whatsapp-button" id="whatsapp-card-button" type="button" disabled>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><path d="m8.6 10.7 6.8-4.4M8.6 13.3l6.8 4.4"></path></svg>
-            <span>Generar tarjeta para WhatsApp</span>
-          </button>
-        </div>
-        <div class="current-main">
-          <div class="weather-icon" id="current-icon" aria-hidden="true"></div>
-          <div>
+          <div class="current-photo-main">
             <p class="current-temp"><span id="current-temp">—</span><span class="degree">°C</span></p>
-            <p class="current-condition" id="current-condition">Cargando condición…</p>
             <p class="current-feels" id="current-feels">Sensación térmica: —</p>
           </div>
+          <p class="current-condition-strip"><span id="current-condition">Cargando condición…</span></p>
         </div>
-        <p class="current-summary" id="current-summary">Estamos consultando la información más reciente disponible.</p>
-        <p class="summary-source" id="summary-source">Resumen automático de la web</p>
+        <div class="interpretation-note">
+          <p class="current-summary" id="current-summary">Estamos consultando la información más reciente disponible.</p>
+          <p class="summary-source" id="summary-source">Resumen automático de la web</p>
+        </div>
       </article>
 
       <aside class="card sun-card" aria-labelledby="sol-title">
@@ -111,6 +113,19 @@
         </dl>
         <p class="small-note" id="uv-note">El índice UV ayuda a decidir protección contra el sol.</p>
       </aside>
+    </section>
+
+    <section class="today-section" aria-labelledby="hoy-title">
+      <div class="section-heading section-heading-row">
+        <div>
+          <p class="eyebrow">Hoy en Tempoal</p>
+          <h2 id="hoy-title">Por la mañana, tarde y noche</h2>
+          <p class="section-copy">El pronóstico de hoy en tres momentos, como en la tarjeta diaria de Telegram.</p>
+        </div>
+      </div>
+      <div class="today-blocks" id="today-blocks">
+        <p class="empty-state card">Cargando el pronóstico de hoy…</p>
+      </div>
     </section>
 
     <section aria-labelledby="metricas-title">
@@ -229,7 +244,7 @@
     <img class="share-preview" id="share-preview" alt="Vista previa de la tarjeta del clima actual para WhatsApp">
     <p class="share-status" id="share-status" role="status" aria-live="polite"></p>
     <div class="share-actions">
-      <button class="whatsapp-button" id="share-button" type="button">
+      <button class="share-primary-button" id="share-button" type="button">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><path d="m8.6 10.7 6.8-4.4M8.6 13.3l6.8 4.4"></path></svg>
         <span>Compartir</span>
       </button>
