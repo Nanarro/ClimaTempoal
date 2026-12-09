@@ -12,6 +12,9 @@ on:
         required: false
         default: 'false'
 
+permissions:
+  contents: write
+
 jobs:
   reporte-clima:
     runs-on: ubuntu-latest
@@ -20,6 +23,9 @@ jobs:
     steps:
       - name: 📥 Descargar código
         uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
 
       - name: 🐍 Configurar Python
         uses: actions/setup-python@v5
@@ -44,9 +50,24 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           CUMPLE_ARIZ: ${{ inputs.cumple_ariz }}
+          ARCHIVAR_TARJETA_WEB: '1'
           PYTHONUNBUFFERED: '1'
         run: |
           python main.py
+
+      - name: 🗂️ Guardar tarjeta diaria en la web
+        if: always() && inputs.cumple_ariz != 'true'
+        run: |
+          if [ -z "$(git status --porcelain -- docs/archive)" ]; then
+            echo "No hay tarjeta nueva para guardar en la web."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/archive
+          git commit -m "Registrar tarjeta diaria en la web"
+          git pull --rebase origin main
+          git push origin HEAD:main
 
       - name: 📊 Resumen de ejecución
         if: always()
