@@ -198,12 +198,51 @@ const NIGHT_PHOTO_MAP = {
   sequia: 'noche_despejado'
 };
 
+const TEMPERATURE_STOPS = [
+  [8, [47, 128, 237]],
+  [14, [78, 168, 222]],
+  [20, [86, 204, 172]],
+  [24, [111, 207, 151]],
+  [27, [242, 201, 76]],
+  [30, [242, 153, 74]],
+  [34, [235, 87, 87]],
+  [38, [200, 30, 58]]
+];
+
 function temperatureColor(value) {
   if (!isFiniteNumber(value)) return '#9fb3c8';
-  if (value < 20) return '#4ea8de';
-  if (value <= 25) return '#6fcf97';
-  if (value <= 30) return '#f2994a';
-  return '#eb5757';
+  const stops = TEMPERATURE_STOPS;
+  if (value <= stops[0][0]) return `rgb(${stops[0][1].join(', ')})`;
+  for (let index = 1; index < stops.length; index += 1) {
+    const [upperTemp, upperColor] = stops[index];
+    if (value <= upperTemp) {
+      const [lowerTemp, lowerColor] = stops[index - 1];
+      const ratio = (value - lowerTemp) / (upperTemp - lowerTemp);
+      const color = lowerColor.map((channel, channelIndex) =>
+        Math.round(channel + (upperColor[channelIndex] - channel) * ratio));
+      return `rgb(${color.join(', ')})`;
+    }
+  }
+  return `rgb(${stops[stops.length - 1][1].join(', ')})`;
+}
+
+function applyTemperatureStyle(element, value, useGradient = false) {
+  const color = temperatureColor(value);
+  element.style.color = color;
+  element.style.backgroundImage = '';
+  element.style.webkitTextFillColor = '';
+  element.style.filter = '';
+  element.classList.remove('temp-gradient');
+  if (!isFiniteNumber(value)) return;
+  if (useGradient) {
+    element.classList.add('temp-gradient');
+    element.style.backgroundImage =
+      `linear-gradient(92deg, ${temperatureColor(value - 3)}, ${color} 52%, ${temperatureColor(value + 3)})`;
+    element.style.webkitTextFillColor = 'transparent';
+  }
+  if (value <= 14 || value >= 34) {
+    element.style.filter = `drop-shadow(0 0 7px ${color})`;
+  }
 }
 
 function rainColor(probability) {
@@ -417,7 +456,7 @@ function renderTodayBlocks(data) {
     main.className = 'daypart-main';
     const temp = document.createElement('p');
     temp.className = 'daypart-temp';
-    temp.style.color = temperatureColor(summary.tempMean);
+    applyTemperatureStyle(temp, summary.tempMean);
     temp.textContent = formatTemp(summary.tempMean);
     const feels = document.createElement('p');
     feels.className = 'daypart-feels';
@@ -597,7 +636,7 @@ function renderCurrent(data) {
   const photoSummary = currentPhotoSummary(data);
   elements.currentPhoto.src = photoForSummary(photoSummary, current.is_day === 0);
   elements.currentPhoto.alt = `Foto de ${labelFromSummary(photoSummary).toLowerCase()} según el clima actual en Tempoal`;
-  elements.currentTemp.style.color = temperatureColor(current.temperature_2m);
+  applyTemperatureStyle(elements.currentTemp, current.temperature_2m);
   elements.currentTemp.textContent = isFiniteNumber(current.temperature_2m)
     ? formatNumber(Math.round(current.temperature_2m))
     : '—';
@@ -750,7 +789,7 @@ function renderHourly(data) {
     time.textContent = timeFromIso(hour.time);
     const temp = document.createElement('strong');
     temp.textContent = formatTemp(hour.temperature);
-    temp.style.color = temperatureColor(hour.temperature);
+    applyTemperatureStyle(temp, hour.temperature, true);
     const rain = document.createElement('span');
     rain.textContent = isFiniteNumber(hour.rainProbability)
       ? `Lluvia ${formatNumber(Math.round(hour.rainProbability))}%`
@@ -792,6 +831,53 @@ function addDetail(list, label, value) {
   return row;
 }
 
+function specialDayEvents(daily, index) {
+  const code = daily.weather_code?.[index];
+  const tempMax = daily.temperature_2m_max?.[index];
+  const tempMin = daily.temperature_2m_min?.[index];
+  const previousMax = index > 0 ? daily.temperature_2m_max?.[index - 1] : null;
+  const previousMin = index > 0 ? daily.temperature_2m_min?.[index - 1] : null;
+  const rainProbability = daily.precipitation_probability_max?.[index];
+  const rainSum = daily.precipitation_sum?.[index];
+  const gustMax = daily.wind_gusts_10m_max?.[index];
+  const sector = windSector(daily.wind_direction_10m_dominant?.[index]);
+  const fromNorth = ['NORTE', 'NORESTE', 'NOROESTE'].includes(sector);
+  const markedDrop =
+    (isFiniteNumber(previousMax) && isFiniteNumber(tempMax) && previousMax - tempMax >= 4) ||
+    (isFiniteNumber(previousMin) && isFiniteNumber(tempMin) && previousMin - tempMin >= 3);
+  const events = [];
+
+  if ([95, 96, 99].includes(code)) {
+    events.push({ label: 'Tormenta', className: 'event-storm', color: '#b388ff', priority: 100 });
+  }
+  if (fromNorth && isFiniteNumber(gustMax) && gustMax >= 30 && markedDrop) {
+    events.push({ label: 'Frente frío', className: 'event-cold-front', color: '#4ea8de', priority: 95 });
+  } else if (fromNorth && isFiniteNumber(gustMax) && gustMax >= 30) {
+    events.push({
+      label: gustMax >= 50 ? 'Norte fuerte' : 'Norte',
+      className: 'event-north',
+      color: '#56ccac',
+      priority: 85
+    });
+  }
+  if ((isFiniteNumber(rainProbability) && rainProbability >= 80) ||
+      (isFiniteNumber(rainSum) && rainSum >= 10)) {
+    events.push({ label: 'Lluvia fuerte', className: 'event-heavy-rain', color: '#eb5757', priority: 80 });
+  }
+  if (isFiniteNumber(gustMax) && gustMax >= 40 &&
+      !events.some((event) => event.className === 'event-north' || event.className === 'event-cold-front')) {
+    events.push({ label: 'Viento fuerte', className: 'event-wind', color: '#f2c94c', priority: 75 });
+  }
+  if (isFiniteNumber(tempMax) && tempMax >= 35) {
+    events.push({ label: 'Calor fuerte', className: 'event-heat', color: '#f2994a', priority: 70 });
+  }
+  if ([45, 48].includes(code)) {
+    events.push({ label: 'Niebla', className: 'event-fog', color: '#9fb3c8', priority: 60 });
+  }
+
+  return events.sort((a, b) => b.priority - a.priority).slice(0, 2);
+}
+
 function renderDaily(data) {
   const daily = data.daily || {};
   const dates = daily.time || [];
@@ -808,38 +894,87 @@ function renderDaily(data) {
   dates.slice(0, 7).forEach((date, index) => {
     const card = document.createElement('article');
     card.className = 'card day-card';
+    const events = specialDayEvents(daily, index);
+    if (events.length) {
+      card.classList.add('has-event', events[0].className);
+      card.style.setProperty('--event-color', events[0].color);
+    }
 
-    const header = document.createElement('header');
-    const titleWrap = document.createElement('div');
+    const expandId = `day-details-${index}`;
+    const toggle = document.createElement('button');
+    toggle.className = 'day-toggle';
+    toggle.type = 'button';
+    toggle.setAttribute('aria-expanded', 'false');
+    toggle.setAttribute('aria-controls', expandId);
+    toggle.setAttribute('aria-label', `Ver detalles de ${dayLabel(date, index)} ${shortDateLabel(date)}`);
+
+    const summaryMain = document.createElement('span');
+    summaryMain.className = 'day-summary-main';
     const name = document.createElement('span');
     name.className = 'day-name';
     name.textContent = dayLabel(date, index);
     const dateLabel = document.createElement('span');
     dateLabel.className = 'day-date';
     dateLabel.textContent = shortDateLabel(date);
-    titleWrap.append(name, dateLabel);
-    const icon = document.createElement('div');
+    summaryMain.append(name, dateLabel);
+
+    if (events.length) {
+      const badges = document.createElement('span');
+      badges.className = 'day-event-badges';
+      events.forEach((event) => {
+        const badge = document.createElement('span');
+        badge.className = `day-event-badge ${event.className}`;
+        badge.style.setProperty('--badge-color', event.color);
+        badge.textContent = event.label;
+        badges.append(badge);
+      });
+      summaryMain.append(badges);
+    }
+
+    const summaryWeather = document.createElement('span');
+    summaryWeather.className = 'day-summary-weather';
+    const icon = document.createElement('span');
     icon.className = 'day-icon';
     icon.innerHTML = weatherIconSvg(daily.weather_code?.[index], 1);
-    header.append(titleWrap, icon);
+
+    const temps = document.createElement('span');
+    temps.className = 'day-temps';
+    const max = document.createElement('strong');
+    max.textContent = formatTemp(daily.temperature_2m_max?.[index]);
+    applyTemperatureStyle(max, daily.temperature_2m_max?.[index], true);
+    const min = document.createElement('span');
+    min.className = 'day-temp-min';
+    min.textContent = `/ ${formatTemp(daily.temperature_2m_min?.[index])}`;
+    applyTemperatureStyle(min, daily.temperature_2m_min?.[index], true);
+    temps.append(max, min);
+
+    const rainProbability = daily.precipitation_probability_max?.[index];
+    const rainBrief = document.createElement('span');
+    rainBrief.className = 'day-rain-brief';
+    rainBrief.textContent = isFiniteNumber(rainProbability)
+      ? `Lluvia ${formatNumber(Math.round(rainProbability))}%`
+      : 'Lluvia —';
+    rainBrief.style.color = rainColor(rainProbability);
+    summaryWeather.append(icon, temps, rainBrief);
+
+    const chevron = document.createElement('span');
+    chevron.className = 'day-chevron';
+    chevron.setAttribute('aria-hidden', 'true');
+    chevron.innerHTML = '<svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"></path></svg>';
+
+    toggle.append(summaryMain, summaryWeather, chevron);
+
+    const expand = document.createElement('div');
+    expand.className = 'day-expand';
+    expand.id = expandId;
+    expand.hidden = true;
 
     const condition = document.createElement('p');
     condition.className = 'day-condition';
     condition.textContent = conditionForCode(daily.weather_code?.[index], 1);
 
-    const temps = document.createElement('p');
-    temps.className = 'day-temps';
-    const max = document.createElement('strong');
-    max.textContent = formatTemp(daily.temperature_2m_max?.[index]);
-    max.style.color = temperatureColor(daily.temperature_2m_max?.[index]);
-    const min = document.createElement('span');
-    min.textContent = `/ ${formatTemp(daily.temperature_2m_min?.[index])}`;
-    min.style.color = temperatureColor(daily.temperature_2m_min?.[index]);
-    temps.append(max, min);
-
     const details = document.createElement('dl');
     details.className = 'day-details';
-    const rainProbability = daily.precipitation_probability_max?.[index];
     const rainSum = daily.precipitation_sum?.[index];
     const rainRow = addDetail(details, 'Lluvia', isFiniteNumber(rainProbability)
       ? `${formatNumber(Math.round(rainProbability))}%`
@@ -859,8 +994,22 @@ function renderDaily(data) {
     addDetail(details, 'Dirección', cardinalDirection(daily.wind_direction_10m_dominant?.[index]));
     const uv = daily.uv_index_max?.[index];
     addDetail(details, 'UV máx.', isFiniteNumber(uv) ? formatNumber(uv, 1) : '—');
+    addDetail(details, 'Amanecer', timeFromIso(daily.sunrise?.[index]));
+    addDetail(details, 'Atardecer', timeFromIso(daily.sunset?.[index]));
 
-    card.append(header, condition, temps, details);
+    expand.append(condition, details);
+    toggle.addEventListener('click', () => {
+      const willExpand = toggle.getAttribute('aria-expanded') !== 'true';
+      toggle.setAttribute('aria-expanded', String(willExpand));
+      toggle.setAttribute(
+        'aria-label',
+        `${willExpand ? 'Ocultar' : 'Ver'} detalles de ${dayLabel(date, index)} ${shortDateLabel(date)}`
+      );
+      expand.hidden = !willExpand;
+      card.classList.toggle('is-expanded', willExpand);
+    });
+
+    card.append(toggle, expand);
     elements.dailyGrid.append(card);
   });
 }
