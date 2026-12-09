@@ -598,11 +598,16 @@ function showThemeToast(message) {
   if (!elements.themeToast) return;
   elements.themeToast.textContent = message;
   elements.themeToast.hidden = false;
-  window.requestAnimationFrame(() => elements.themeToast.classList.add('is-visible'));
+  if (document.documentElement.dataset.theme === 'terminal') {
+    elements.themeToast.classList.add('is-visible');
+  } else {
+    window.requestAnimationFrame(() => elements.themeToast.classList.add('is-visible'));
+  }
   window.clearTimeout(themeToastTimer);
   themeToastTimer = window.setTimeout(() => {
     elements.themeToast.classList.remove('is-visible');
-    window.setTimeout(() => { elements.themeToast.hidden = true; }, 240);
+    window.setTimeout(() => { elements.themeToast.hidden = true; },
+      document.documentElement.dataset.theme === 'terminal' ? 0 : 240);
   }, 3200);
 }
 
@@ -611,6 +616,10 @@ function updateTerminalStatusData(isoTime) {
   elements.terminalStatusData.textContent = isoTime
     ? `[DATO ${timeFromIso(isoTime)}]`
     : '[DATO --:--]';
+}
+
+function isTerminalTheme() {
+  return document.documentElement.dataset.theme === 'terminal';
 }
 
 function setTheme(theme, save = false) {
@@ -624,6 +633,11 @@ function setTheme(theme, save = false) {
     lastNormalTheme = nextTheme;
   }
   document.documentElement.dataset.theme = nextTheme;
+  if (nextTheme === 'terminal') {
+    clearAmbientTimers();
+    if (ambientBurstActive) stopAmbientBurst(false);
+    if (elements.weatherEffects) elements.weatherEffects.style.opacity = '0';
+  }
   const isDark = nextTheme === 'dark';
   const exitTheme = lastNormalTheme === 'dark' ? 'dark' : 'light';
   elements.themeToggle.setAttribute('aria-pressed', String(isDark));
@@ -639,7 +653,7 @@ function setTheme(theme, save = false) {
   if (elements.themeColorMeta) {
     elements.themeColorMeta.setAttribute(
       'content',
-      nextTheme === 'terminal' ? '#03101f'
+      nextTheme === 'terminal' ? '#0000a8'
         : (nextTheme === 'aero' ? '#38bdf8' : (isDark ? '#0b1526' : '#ffffff'))
     );
   }
@@ -953,8 +967,8 @@ function stopAmbientBurst(scheduleRepeatAfter = false) {
 }
 
 function scheduleAmbientInitial(delay = 900) {
-  if (ambientInitialDone || ambientInitialTimer !== null || ambientBurstActive ||
-      ambientReducedMotion.matches || document.hidden) return;
+  if (isTerminalTheme() || ambientInitialDone || ambientInitialTimer !== null ||
+      ambientBurstActive || ambientReducedMotion.matches || document.hidden) return;
   if (ambientRepeatTimer !== null) window.clearTimeout(ambientRepeatTimer);
   ambientRepeatTimer = null;
   ambientInitialTimer = window.setTimeout(() => {
@@ -964,8 +978,8 @@ function scheduleAmbientInitial(delay = 900) {
 }
 
 function scheduleAmbientRepeat() {
-  if (!ambientInitialDone || ambientRepeatTimer !== null || ambientBurstActive ||
-      ambientReducedMotion.matches || document.hidden ||
+  if (isTerminalTheme() || !ambientInitialDone || ambientRepeatTimer !== null ||
+      ambientBurstActive || ambientReducedMotion.matches || document.hidden ||
       !ambientEffectForCurrent(ambientCurrent)) return;
   ambientRepeatTimer = window.setTimeout(() => {
     ambientRepeatTimer = null;
@@ -975,6 +989,11 @@ function scheduleAmbientRepeat() {
 
 function updateAmbientEffect(current) {
   ambientCurrent = current || null;
+  if (isTerminalTheme()) {
+    clearAmbientTimers();
+    if (ambientBurstActive) stopAmbientBurst(false);
+    return;
+  }
   if (ambientReducedMotion.matches || document.hidden) return;
   const type = AMBIENT_FORCED_EFFECT && !ambientInitialDone
     ? AMBIENT_FORCED_EFFECT
@@ -989,8 +1008,8 @@ function updateAmbientEffect(current) {
 }
 
 function startAmbientBurst(isInitial = false) {
-  if (ambientBurstActive || ambientReducedMotion.matches || document.hidden ||
-      !elements.weatherEffects) return false;
+  if (isTerminalTheme() || ambientBurstActive || ambientReducedMotion.matches ||
+      document.hidden || !elements.weatherEffects) return false;
   const type = isInitial && AMBIENT_FORCED_EFFECT
     ? AMBIENT_FORCED_EFFECT
     : ambientEffectForCurrent(ambientCurrent);
@@ -1135,6 +1154,7 @@ function drawAmbientFrame(now) {
 }
 
 window.addEventListener('scroll', () => {
+  if (isTerminalTheme()) return;
   const now = performance.now();
   const elapsed = now - ambientScrollAnchorAt;
   if (elapsed < 120) return;
@@ -1153,7 +1173,7 @@ window.addEventListener('resize', () => {
 });
 
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) {
+  if (document.hidden || isTerminalTheme()) {
     clearAmbientTimers();
     if (ambientBurstActive) stopAmbientBurst(false);
   } else if (!ambientInitialDone) {
