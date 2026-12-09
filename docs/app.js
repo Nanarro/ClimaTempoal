@@ -24,6 +24,10 @@ const elements = {
   whatsappCardButton: document.querySelector('#whatsapp-card-button'),
   sunrise: document.querySelector('#sunrise'),
   sunset: document.querySelector('#sunset'),
+  sunArc: document.querySelector('#sun-arc'),
+  sunArcProgress: document.querySelector('#sun-arc-progress'),
+  sunMarker: document.querySelector('#sun-marker'),
+  sunStatus: document.querySelector('#sun-status'),
   uvMax: document.querySelector('#uv-max'),
   uvNote: document.querySelector('#uv-note'),
   humidity: document.querySelector('#metric-humidity'),
@@ -62,6 +66,8 @@ let localSummaryText = 'Estamos consultando la información más reciente dispon
 let interpretation = null;
 let lastInterpretationAttemptAt = 0;
 let generatedShareCard = null;
+let latestSunrise = null;
+let latestSunset = null;
 
 function isFiniteNumber(value) {
   return typeof value === 'number' && Number.isFinite(value);
@@ -634,6 +640,100 @@ function uvDescription(uv) {
   return 'Riesgo extremo; evita exponerte al sol del mediodía.';
 }
 
+function localIsoTimestamp(value) {
+  if (typeof value !== 'string') return null;
+  const match = value.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?/);
+  if (!match) return null;
+  return Date.UTC(
+    Number(match[1]), Number(match[2]) - 1, Number(match[3]),
+    Number(match[4]), Number(match[5]), Number(match[6] || 0)
+  );
+}
+
+function tempoalNowTimestamp() {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: TIME_ZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23'
+  }).formatToParts(new Date());
+  const values = Object.fromEntries(parts.map((part) => [part.type, Number(part.value)]));
+  return Date.UTC(
+    values.year, values.month - 1, values.day,
+    values.hour % 24, values.minute, values.second
+  );
+}
+
+function formatSunDuration(milliseconds) {
+  const totalMinutes = Math.max(0, Math.round(milliseconds / 60000));
+  if (totalMinutes < 1) return 'menos de un minuto';
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  if (!hours) return `${minutes} min`;
+  return minutes ? `${hours} h ${minutes} min` : `${hours} h`;
+}
+
+function updateSunArc(sunriseIso = latestSunrise, sunsetIso = latestSunset) {
+  latestSunrise = sunriseIso || null;
+  latestSunset = sunsetIso || null;
+  elements.sunrise.textContent = timeFromIso(latestSunrise);
+  elements.sunset.textContent = timeFromIso(latestSunset);
+
+  const sunrise = localIsoTimestamp(latestSunrise);
+  const sunset = localIsoTimestamp(latestSunset);
+  let progress = 0;
+  let markerX = 36;
+  let markerY = 156;
+  let status = 'Estamos esperando la hora del amanecer y el atardecer.';
+
+  if (sunrise !== null && sunset !== null && sunset > sunrise) {
+    const now = tempoalNowTimestamp();
+    if (now < sunrise) {
+      const wait = formatSunDuration(sunrise - now);
+      const verb = sunrise - now < 90 * 60000 ? 'falta' : 'faltan';
+      status = `Todavía no amanece; ${verb} ${wait} para que salga el sol.`;
+    } else if (now >= sunset) {
+      progress = 1;
+      markerX = 284;
+      status = 'Ya se metió el sol por hoy.';
+    } else {
+      progress = Math.min(1, Math.max(0, (now - sunrise) / (sunset - sunrise)));
+      const angle = Math.PI * (1 - progress);
+      markerX = 160 + 124 * Math.cos(angle);
+      markerY = 148 - 124 * Math.sin(angle);
+      const remaining = formatSunDuration(sunset - now);
+      const remainingVerb = sunset - now < 90 * 60000 ? 'falta' : 'faltan';
+      if (progress < 0.12) {
+        status = 'Ya amaneció; el sol apenas va saliendo.';
+      } else if (progress < 0.38) {
+        status = 'El sol va subiendo sobre Tempoal.';
+      } else if (progress <= 0.62) {
+        status = 'El sol va a mitad del camino.';
+      } else if (progress < 0.88) {
+        status = `El sol ya va bajando; ${remainingVerb} ${remaining} para que se meta.`;
+      } else {
+        status = `${remainingVerb === 'falta' ? 'Falta' : 'Faltan'} ${remaining} para que se meta el sol.`;
+      }
+    }
+  }
+
+  elements.sunArcProgress.style.strokeDasharray = `${(progress * 100).toFixed(1)} 100`;
+  elements.sunMarker.setAttribute(
+    'transform',
+    `translate(${markerX.toFixed(1)} ${markerY.toFixed(1)})`
+  );
+  elements.sunStatus.textContent = status;
+  elements.sunArc.setAttribute(
+    'aria-label',
+    `Arco del sol en Tempoal. Amanecer ${timeFromIso(latestSunrise)}, ` +
+    `atardecer ${timeFromIso(latestSunset)}. ${status}`
+  );
+}
+
 function currentSummary(current) {
   const rain = isFiniteNumber(current.precipitation) ? current.precipitation : 0;
   const wind = isFiniteNumber(current.wind_speed_10m) ? current.wind_speed_10m : null;
@@ -725,8 +825,7 @@ function renderCurrent(data) {
   localSummaryText = currentSummary(current);
   updateSummary();
 
-  elements.sunrise.textContent = timeFromIso(today.sunrise?.[0]);
-  elements.sunset.textContent = timeFromIso(today.sunset?.[0]);
+  updateSunArc(today.sunrise?.[0], today.sunset?.[0]);
   const uv = today.uv_index_max?.[0];
   elements.uvMax.textContent = isFiniteNumber(uv) ? formatNumber(uv, 1) : '—';
   elements.uvNote.textContent = uvDescription(uv);
@@ -2011,6 +2110,7 @@ window.addEventListener('online', () => {
 
 window.setInterval(() => {
   if (document.visibilityState !== 'visible') return;
+  updateSunArc();
   refreshWeather();
   if (Date.now() - lastInterpretationAttemptAt >= CACHE_TTL_MS) {
     loadInterpretation();
