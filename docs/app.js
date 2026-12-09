@@ -11,9 +11,8 @@ const TIME_ZONE = 'America/Mexico_City';
 const elements = {
   themeToggle: document.querySelector('#theme-toggle'),
   themeLabel: document.querySelector('#theme-label'),
-  statusDot: document.querySelector('#status-dot'),
-  statusText: document.querySelector('#status-text'),
-  statusTimes: document.querySelector('#status-times'),
+  statusLive: document.querySelector('#status-live'),
+  currentDataTime: document.querySelector('#current-data-time'),
   notice: document.querySelector('#weather-notice'),
   currentPanel: document.querySelector('#current-panel'),
   currentPhoto: document.querySelector('#current-photo'),
@@ -495,13 +494,12 @@ function saveWeatherCache(cache) {
 }
 
 function setStatus(kind, text, cache = weatherCache) {
-  elements.statusDot.className = `status-dot${kind ? ` is-${kind}` : ''}`;
-  elements.statusText.textContent = text;
+  elements.statusLive.textContent = text;
   if (cache?.data?.current?.time) {
-    elements.statusTimes.textContent =
-      `Dato de las ${timeFromIso(cache.data.current.time)} · Consulta: ${formatQueryTime(cache.fetchedAt)} (hora de Tempoal)`;
+    elements.currentDataTime.textContent =
+      `Dato de las ${timeFromIso(cache.data.current.time)} · se renueva cada 10 minutos`;
   } else {
-    elements.statusTimes.textContent = '';
+    elements.currentDataTime.textContent = 'Se renueva cada 10 minutos';
   }
 }
 
@@ -559,7 +557,7 @@ function updateSummary() {
     const source = currentInterpretation.source || 'Gemini';
     elements.summarySource.textContent = `Interpretación de ${source} · actualizada ${time}`;
   } else {
-    elements.summarySource.textContent = 'Resumen automático de la web';
+    elements.summarySource.textContent = 'Resumen hecho en la página con los datos de Open-Meteo';
   }
 }
 
@@ -593,6 +591,9 @@ function renderCurrent(data) {
   const current = data.current || {};
   const today = data.daily || {};
   elements.whatsappCardButton.disabled = !data.current;
+  elements.currentDataTime.textContent = current.time
+    ? `Dato de las ${timeFromIso(current.time)} · se renueva cada 10 minutos`
+    : 'Se renueva cada 10 minutos';
   const photoSummary = currentPhotoSummary(data);
   elements.currentPhoto.src = photoForSummary(photoSummary, current.is_day === 0);
   elements.currentPhoto.alt = `Foto de ${labelFromSummary(photoSummary).toLowerCase()} según el clima actual en Tempoal`;
@@ -917,7 +918,7 @@ async function refreshWeather() {
   const cacheAge = weatherCache ? Date.now() - weatherCache.fetchedAt : Infinity;
   if (weatherCache && cacheAge < CACHE_TTL_MS) {
     renderWeather(weatherCache.data);
-    setStatus('ok', 'Datos recientes · actualización automática cada 10 minutos.', weatherCache);
+    setStatus('ok', 'Datos del clima listos.', weatherCache);
     showNotice('');
     return;
   }
@@ -937,7 +938,7 @@ async function refreshWeather() {
     const cache = { fetchedAt: Date.now(), data };
     saveWeatherCache(cache);
     renderWeather(data);
-    setStatus('ok', 'Datos actualizados automáticamente · próxima revisión en 10 minutos.', cache);
+    setStatus('ok', 'Datos del clima actualizados.', cache);
     showNotice('');
   } catch (error) {
     if (weatherCache?.data) {
@@ -1002,97 +1003,329 @@ function drawImageContain(ctx, image, x, y, width, height) {
 }
 
 
-function drawImageCover(ctx, image, x, y, width, height) {
-  if (!image) return false;
-  const scale = Math.max(width / image.naturalWidth, height / image.naturalHeight);
-  const drawWidth = image.naturalWidth * scale;
-  const drawHeight = image.naturalHeight * scale;
+function setCanvasFont(ctx, size, weight = 800) {
+  ctx.font = `${weight} ${size}px system-ui, -apple-system, "Segoe UI", sans-serif`;
+}
+
+function fitCanvasFont(ctx, text, maxWidth, startSize, minSize, weight = 800) {
+  let size = startSize;
+  setCanvasFont(ctx, size, weight);
+  while (size > minSize && ctx.measureText(text).width > maxWidth) {
+    size -= 1;
+    setCanvasFont(ctx, size, weight);
+  }
+  return size;
+}
+
+function drawCanvasTextFit(ctx, text, x, y, maxWidth, options = {}) {
+  const {
+    size = 24,
+    minSize = 13,
+    weight = 800,
+    color = '#ffffff',
+    align = 'left',
+    stroke = false
+  } = options;
+  fitCanvasFont(ctx, text, maxWidth, size, minSize, weight);
   ctx.save();
-  roundedRect(ctx, x, y, width, height, 18);
-  ctx.clip();
-  ctx.drawImage(
-    image,
-    x + (width - drawWidth) / 2,
-    y + (height - drawHeight) / 2,
-    drawWidth,
-    drawHeight
-  );
+  ctx.fillStyle = color;
+  ctx.textAlign = align;
+  ctx.textBaseline = 'alphabetic';
+  if (stroke) {
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = 'rgba(8, 16, 30, 0.88)';
+    ctx.lineJoin = 'round';
+    ctx.strokeText(text, x, y);
+  }
+  ctx.fillText(text, x, y);
+  const width = ctx.measureText(text).width;
   ctx.restore();
-  return true;
+  return width;
 }
 
-function truncateText(text, maxLength) {
-  const clean = String(text || '').replace(/\s+/g, ' ').trim();
-  if (clean.length <= maxLength) return clean;
-  const cut = clean.slice(0, maxLength - 1);
-  const lastSpace = cut.lastIndexOf(' ');
-  return `${(lastSpace > maxLength * 0.65 ? cut.slice(0, lastSpace) : cut).trim()}…`;
-}
-
-function wrapCanvasText(ctx, text, maxWidth, maxLines) {
-  const words = String(text || '').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
-  const lines = [];
-  let line = '';
-
-  for (const word of words) {
-    const candidate = line ? `${line} ${word}` : word;
-    if (ctx.measureText(candidate).width <= maxWidth || !line) {
-      line = candidate;
-    } else {
-      lines.push(line);
-      line = word;
-      if (lines.length === maxLines) break;
-    }
-  }
-  if (lines.length < maxLines && line) lines.push(line);
-
-  const usedWords = lines.join(' ').split(' ').filter(Boolean).length;
-  if (usedWords < words.length && lines.length) {
-    let last = lines[lines.length - 1];
-    while (last && ctx.measureText(`${last}…`).width > maxWidth) {
-      last = last.slice(0, -1).trim();
-    }
-    lines[lines.length - 1] = `${last}…`;
-  }
-  return lines;
-}
-
-function weatherDateTimeLabel(value) {
-  const match = typeof value === 'string'
-    ? value.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}:\d{2})/)
+function telegramDateLabel(dateString) {
+  const match = typeof dateString === 'string'
+    ? dateString.match(/^(\d{4})-(\d{2})-(\d{2})/)
     : null;
-  if (!match) return 'Hora del dato no indicada';
-  const [, year, month, day, time] = match;
+  if (!match) return 'TEMPOAL';
+  const [, year, month, day] = match;
   const date = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
   const weekday = new Intl.DateTimeFormat('es-419', {
-    timeZone: 'UTC',
-    weekday: 'long'
-  }).format(date);
+    timeZone: 'UTC', weekday: 'long'
+  }).format(date).toUpperCase();
   const monthName = new Intl.DateTimeFormat('es-419', {
-    timeZone: 'UTC',
-    month: 'long'
-  }).format(date);
-  return `${weekday} ${Number(day)} de ${monthName} · ${time} h`;
+    timeZone: 'UTC', month: 'long'
+  }).format(date).toUpperCase();
+  return `${weekday} ${Number(day)} ${monthName} ${year}`;
 }
 
-function drawShareMetric(ctx, x, y, width, height, label, value, detail, valueColor = '#ffffff') {
+function confidenceForBlocks(summaries) {
+  const probs = summaries.map((summary) => summary?.rainProbability || 0);
+  const spread = probs.length ? Math.max(...probs) - Math.min(...probs) : 0;
+  const directions = new Set(
+    summaries.map((summary) => summary?.windDirection).filter(Boolean)
+  );
+  if (spread >= 60 || directions.size >= 3) {
+    return { label: 'BAJA', segments: 2, color: '#f2994a' };
+  }
+  if (spread <= 30 && directions.size <= 1) {
+    return { label: 'ALTA', segments: 4, color: '#2ecc71' };
+  }
+  return { label: 'MEDIA', segments: 3, color: '#f2c94c' };
+}
+
+function glyphForCode(code) {
+  if (code === 0 || code === 1) return '☀';
+  if ([45, 48, 2, 3].includes(code)) return '☁';
+  if ([51, 53, 55, 61].includes(code)) return '☂';
+  if ([71, 73, 75, 77, 85, 86].includes(code)) return '❄';
+  return '☔';
+}
+
+function drawCanvasMoon(ctx, x, y) {
   ctx.save();
-  roundedRect(ctx, x, y, width, height, 18);
-  ctx.fillStyle = '#0f1c30';
+  ctx.fillStyle = '#e2e8f0';
+  ctx.beginPath();
+  ctx.arc(x + 11, y + 11, 11, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#16273f';
+  ctx.beginPath();
+  ctx.arc(x + 19, y + 7, 11, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawRainIcon(ctx, cx, y) {
+  ctx.save();
+  ctx.fillStyle = '#dce4f0';
+  ctx.beginPath();
+  ctx.moveTo(cx, y);
+  ctx.quadraticCurveTo(cx - 11, y + 13, cx - 9, y + 19);
+  ctx.arc(cx, y + 19, 9, Math.PI, 0, true);
+  ctx.quadraticCurveTo(cx + 11, y + 13, cx, y);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawWindIcon(ctx, cx, y) {
+  ctx.save();
+  ctx.strokeStyle = '#dce4f0';
+  ctx.lineWidth = 2.4;
+  ctx.lineCap = 'round';
+  [24, 16, 20].forEach((length, index) => {
+    const yy = y + 4 + index * 8;
+    ctx.beginPath();
+    ctx.moveTo(cx - 12, yy);
+    ctx.lineTo(cx - 12 + length, yy);
+    if (index === 0) ctx.arc(cx + 12, yy - 1, 5, Math.PI * 0.55, Math.PI * 1.65);
+    ctx.stroke();
+  });
+  ctx.restore();
+}
+
+function drawGaugeIcon(ctx, cx, y) {
+  ctx.save();
+  ctx.strokeStyle = '#dce4f0';
+  ctx.lineWidth = 2.4;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.arc(cx, y + 15, 12, Math.PI, 0);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(cx, y + 15);
+  ctx.lineTo(cx - 6, y + 7);
+  ctx.stroke();
+  ctx.fillStyle = '#dce4f0';
+  ctx.beginPath();
+  ctx.arc(cx, y + 15, 2.6, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawTelegramPanel(ctx, definition, summary, photo, x) {
+  const panelY = 158;
+  const panelWidth = 372;
+  const panelHeight = 470;
+
+  ctx.save();
+  roundedRect(ctx, x, panelY, panelWidth, panelHeight, 18);
+  ctx.fillStyle = '#16273f';
   ctx.fill();
   ctx.strokeStyle = '#2a3f5f';
   ctx.lineWidth = 2;
   ctx.stroke();
-  ctx.fillStyle = '#9fb3c8';
-  ctx.font = '800 25px system-ui, -apple-system, "Segoe UI", sans-serif';
-  ctx.fillText(label.toUpperCase(), x + 28, y + 42);
-  ctx.fillStyle = valueColor;
-  ctx.font = '900 52px system-ui, -apple-system, "Segoe UI", sans-serif';
-  ctx.fillText(value, x + 28, y + 102);
-  ctx.fillStyle = '#9fb3c8';
-  ctx.font = '550 26px system-ui, -apple-system, "Segoe UI", sans-serif';
-  ctx.fillText(truncateText(detail, 34), x + 28, y + 138);
   ctx.restore();
+
+  const chipText = definition.hours.toUpperCase();
+  setCanvasFont(ctx, 15, 850);
+  const chipWidth = Math.ceil(ctx.measureText(chipText).width) + 20;
+  if (definition.night && [0, 1].includes(summary?.code)) {
+    drawCanvasMoon(ctx, x + 18, panelY + 14);
+  } else {
+    drawCanvasTextFit(ctx, glyphForCode(summary?.code), x + 18, panelY + 38, 34, {
+      size: 30, minSize: 22, weight: 650, color: '#9fb3c8'
+    });
+  }
+  drawCanvasTextFit(
+    ctx, definition.name, x + 56, panelY + 38,
+    panelWidth - 56 - chipWidth - 28,
+    { size: 28, minSize: 20, weight: 900 }
+  );
+  ctx.save();
+  roundedRect(ctx, x + panelWidth - 18 - chipWidth, panelY + 14, chipWidth, 26, 6);
+  ctx.strokeStyle = '#2a3f5f';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.restore();
+  drawCanvasTextFit(
+    ctx, chipText, x + panelWidth - 18 - chipWidth / 2, panelY + 32,
+    chipWidth - 8,
+    { size: 15, minSize: 12, weight: 850, color: '#9fb3c8', align: 'center' }
+  );
+
+  const photoX = x + 10;
+  const photoY = panelY + 54;
+  const photoWidth = panelWidth - 20;
+  const photoHeight = 276;
+  ctx.save();
+  roundedRect(ctx, photoX, photoY, photoWidth, photoHeight, 12);
+  ctx.fillStyle = '#16273f';
+  ctx.fill();
+  ctx.clip();
+  if (photo) {
+    const scale = Math.max(photoWidth / photo.naturalWidth, photoHeight / photo.naturalHeight);
+    const drawWidth = photo.naturalWidth * scale;
+    const drawHeight = photo.naturalHeight * scale;
+    ctx.drawImage(
+      photo,
+      photoX + (photoWidth - drawWidth) / 2,
+      photoY + (photoHeight - drawHeight) / 2,
+      drawWidth,
+      drawHeight
+    );
+  }
+  const topShade = ctx.createLinearGradient(0, photoY, 0, photoY + photoHeight * 0.4);
+  topShade.addColorStop(0, 'rgba(0, 0, 0, 0.43)');
+  topShade.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = topShade;
+  ctx.fillRect(photoX, photoY, photoWidth, photoHeight * 0.4);
+  const bottomShade = ctx.createLinearGradient(
+    0, photoY + photoHeight * 0.55, 0, photoY + photoHeight
+  );
+  bottomShade.addColorStop(0, 'rgba(0, 0, 0, 0)');
+  bottomShade.addColorStop(1, 'rgba(0, 0, 0, 0.73)');
+  ctx.fillStyle = bottomShade;
+  ctx.fillRect(photoX, photoY + photoHeight * 0.55, photoWidth, photoHeight * 0.45);
+  ctx.restore();
+
+  if (!summary) {
+    drawCanvasTextFit(ctx, 'SIN DATOS', photoX + photoWidth / 2, photoY + 145, photoWidth - 32, {
+      size: 30, minSize: 20, weight: 900, align: 'center', stroke: true
+    });
+  } else {
+    const tempText = isFiniteNumber(summary.tempMean)
+      ? `${formatNumber(Math.round(summary.tempMean))}°`
+      : '--°';
+    const tempWidth = drawCanvasTextFit(ctx, tempText, photoX + 16, photoY + 104, 205, {
+      size: 104, minSize: 72, weight: 950,
+      color: temperatureColor(summary.tempMean), stroke: true
+    });
+    const feelsX = Math.min(photoX + 34 + tempWidth, photoX + photoWidth - 104);
+    drawCanvasTextFit(ctx, 'SENSACIÓN', feelsX, photoY + 38, 96, {
+      size: 13, minSize: 11, weight: 900, stroke: true
+    });
+    drawCanvasTextFit(ctx, 'TÉRMICA', feelsX, photoY + 56, 96, {
+      size: 13, minSize: 11, weight: 900, stroke: true
+    });
+    const feelsText = isFiniteNumber(summary.feelsMean)
+      ? `${formatNumber(Math.round(summary.feelsMean))}°`
+      : '--°';
+    drawCanvasTextFit(ctx, feelsText, feelsX, photoY + 102, 96, {
+      size: 46, minSize: 32, weight: 950,
+      color: temperatureColor(summary.feelsMean), stroke: true
+    });
+  }
+
+  const stripY = photoY + photoHeight - 38;
+  ctx.save();
+  ctx.beginPath();
+  roundedRect(ctx, photoX, photoY, photoWidth, photoHeight, 12);
+  ctx.clip();
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.65)';
+  ctx.fillRect(photoX, stripY, photoWidth, 38);
+  ctx.fillStyle = '#d6263d';
+  ctx.fillRect(photoX, stripY, 5, 38);
+  ctx.restore();
+  drawCanvasTextFit(
+    ctx, summary ? labelFromSummary(summary) : 'SIN DATOS',
+    photoX + 16, stripY + 27, photoWidth - 32,
+    { size: 20, minSize: 13, weight: 900 }
+  );
+
+  const cellY = photoY + photoHeight + 8;
+  const cellHeight = 114;
+  const cellWidth = Math.floor((photoWidth - 16) / 3);
+  const rainText = isFiniteNumber(summary?.rainProbability)
+    ? `${formatNumber(Math.round(summary.rainProbability))}%`
+    : '--';
+  let direction = summary?.windDirection || '--';
+  setCanvasFont(ctx, 16, 850);
+  if (ctx.measureText(direction).width > cellWidth - 12) {
+    direction = shortWindDirection(direction);
+  }
+  let windRange = '';
+  if (isFiniteNumber(summary?.windMin) && isFiniteNumber(summary?.windMax) &&
+      Math.round(summary.windMin) !== Math.round(summary.windMax)) {
+    windRange = `${formatNumber(Math.round(summary.windMin))}–${formatNumber(Math.round(summary.windMax))} km/h`;
+  } else if (isFiniteNumber(summary?.windMax)) {
+    windRange = `${formatNumber(Math.round(summary.windMax))} km/h`;
+  }
+  const pressureText = isFiniteNumber(summary?.pressure)
+    ? formatNumber(Math.round(summary.pressure))
+    : '--';
+  const cells = [
+    {
+      icon: drawRainIcon,
+      lines: [
+        [rainText, 28, 20, 900, rainColor(summary?.rainProbability), 72],
+        ['PROB. LLUVIA', 13, 10, 650, '#9fb3c8', 100]
+      ]
+    },
+    {
+      icon: drawWindIcon,
+      lines: [
+        [direction, 16, 12, 850, '#ffffff', 62],
+        [windRange, 20, 13, 850, '#ffffff', 90]
+      ]
+    },
+    {
+      icon: drawGaugeIcon,
+      lines: [
+        [pressureText, 28, 20, 900, '#ffffff', 72],
+        ['MB', 13, 10, 650, '#9fb3c8', 100]
+      ]
+    }
+  ];
+
+  cells.forEach((cell, index) => {
+    const cellX = photoX + index * (cellWidth + 8);
+    const centerX = cellX + cellWidth / 2;
+    ctx.save();
+    roundedRect(ctx, cellX, cellY, cellWidth, cellHeight, 10);
+    ctx.fillStyle = '#0f1c30';
+    ctx.fill();
+    ctx.strokeStyle = '#2a3f5f';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.restore();
+    cell.icon(ctx, centerX, cellY + 10);
+    cell.lines.forEach(([text, size, minSize, weight, color, offsetY]) => {
+      if (!text) return;
+      drawCanvasTextFit(ctx, text, centerX, cellY + offsetY, cellWidth - 12, {
+        size, minSize, weight, color, align: 'center'
+      });
+    });
+  });
 }
 
 async function generateWhatsAppCard() {
@@ -1107,190 +1340,138 @@ async function generateWhatsAppCard() {
 
   try {
     const data = latestWeatherData;
-    const current = data.current || {};
-    const daily = data.daily || {};
-    const summary = currentPhotoSummary(data);
-    const [brandLogo, civilLogo, governmentLogo, weatherPhoto] = await Promise.all([
-      loadImage('assets/climatempoal.jpg'),
+    const definitions = [
+      { name: 'POR LA MAÑANA', hours: '06–12 h', start: 6, end: 12, night: false },
+      { name: 'TARDE', hours: '12–18 h', start: 12, end: 18, night: false },
+      { name: 'NOCHE', hours: '18–00 h', start: 18, end: 24, night: true }
+    ];
+    const summaries = definitions.map((definition) =>
+      summarizeTodayBlock(data, definition.start, definition.end)
+    );
+    const [civilLogo, governmentLogo, ...photos] = await Promise.all([
       loadImage('assets/proteccion-civil.png'),
       loadImage('assets/gobierno-municipal.png'),
-      loadImage(photoForSummary(summary, current.is_day === 0))
+      ...summaries.map((summary, index) => summary
+        ? loadImage(photoForSummary(summary, definitions[index].night))
+        : Promise.resolve(null))
     ]);
 
+    // La misma tarjeta diaria de Telegram: 1200×800 y tres paneles.
     const canvas = document.createElement('canvas');
-    canvas.width = 1080;
-    canvas.height = 1350;
+    canvas.width = 1200;
+    canvas.height = 800;
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('Canvas no disponible');
 
-    // Misma identidad que la tarjeta de Telegram: navy, barra roja,
-    // foto protagonista, franja de etiqueta y celdas oscuras.
     ctx.fillStyle = '#0b1526';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.fillStyle = '#d6263d';
-    ctx.fillRect(0, 0, canvas.width, 14);
+    ctx.fillRect(0, 0, canvas.width, 10);
+
+    drawCanvasTextFit(ctx, telegramDateLabel(data.daily?.time?.[0]), 28, 72, 760, {
+      size: 40, minSize: 28, weight: 900
+    });
+    drawCanvasTextFit(
+      ctx, 'TEMPOAL, VERACRUZ  •  MONITOREO PROTECCIÓN CIVIL', 28, 112, 760,
+      { size: 24, minSize: 17, weight: 650, color: '#9fb3c8' }
+    );
+
+    const logos = [civilLogo, governmentLogo].filter(Boolean);
+    if (logos.length) {
+      const logoBoxWidth = logos.length * 92 + (logos.length - 1) * 10 + 24;
+      const logoBoxX = canvas.width - 28 - logoBoxWidth;
+      ctx.save();
+      roundedRect(ctx, logoBoxX, 20, logoBoxWidth, 112, 12);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+      ctx.restore();
+      logos.forEach((logo, index) => {
+        drawImageContain(ctx, logo, logoBoxX + 12 + index * 102, 30, 92, 92);
+      });
+    }
+
+    if (Number(String(data.daily?.time?.[0] || '').slice(5, 7)) === 12) {
+      const colors = ['#d6263d', '#2ecc71', '#f2c94c'];
+      [740, 810, 880].forEach((x, index) => {
+        const length = 12 + (index % 3) * 7;
+        ctx.save();
+        ctx.strokeStyle = '#788291';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(x, 10);
+        ctx.lineTo(x, 10 + length);
+        ctx.stroke();
+        ctx.fillStyle = colors[index % colors.length];
+        ctx.strokeStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(x, 18 + length, 8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      });
+    }
 
     ctx.save();
-    roundedRect(ctx, 48, 42, 984, 150, 24);
-    ctx.fillStyle = '#ffffff';
-    ctx.fill();
-    ctx.restore();
-    drawImageContain(ctx, brandLogo, 66, 58, 118, 118);
-    ctx.fillStyle = '#102033';
-    ctx.font = '900 54px system-ui, -apple-system, "Segoe UI", sans-serif';
-    ctx.fillText('ClimaTempoal', 202, 112);
-    ctx.fillStyle = '#52657a';
-    ctx.font = '650 30px system-ui, -apple-system, "Segoe UI", sans-serif';
-    ctx.fillText('Tempoal, Veracruz', 204, 156);
-    drawImageContain(ctx, civilLogo, 690, 56, 132, 122);
-    drawImageContain(ctx, governmentLogo, 848, 56, 132, 122);
-
-    const photoX = 48;
-    const photoY = 222;
-    const photoWidth = 984;
-    const photoHeight = 500;
-    ctx.save();
-    roundedRect(ctx, photoX, photoY, photoWidth, photoHeight, 18);
-    ctx.fillStyle = '#16273f';
-    ctx.fill();
     ctx.strokeStyle = '#2a3f5f';
-    ctx.lineWidth = 3;
-    ctx.stroke();
-    ctx.restore();
-    drawImageCover(ctx, weatherPhoto, photoX, photoY, photoWidth, photoHeight);
-
-    const topShade = ctx.createLinearGradient(0, photoY, 0, photoY + 230);
-    topShade.addColorStop(0, 'rgba(0, 0, 0, 0.58)');
-    topShade.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    ctx.fillStyle = topShade;
-    ctx.fillRect(photoX, photoY, photoWidth, 230);
-    const bottomShade = ctx.createLinearGradient(0, photoY + 260, 0, photoY + photoHeight);
-    bottomShade.addColorStop(0, 'rgba(0, 0, 0, 0)');
-    bottomShade.addColorStop(1, 'rgba(0, 0, 0, 0.78)');
-    ctx.fillStyle = bottomShade;
-    ctx.fillRect(photoX, photoY + 260, photoWidth, photoHeight - 260);
-
-    ctx.fillStyle = '#d6263d';
-    ctx.beginPath();
-    ctx.arc(photoX + 42, photoY + 52, 11, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '900 34px system-ui, -apple-system, "Segoe UI", sans-serif';
-    ctx.shadowColor = 'rgba(8, 16, 30, 0.9)';
-    ctx.shadowBlur = 8;
-    ctx.shadowOffsetY = 3;
-    ctx.fillText('AL MOMENTO', photoX + 68, photoY + 64);
-    ctx.font = '650 30px system-ui, -apple-system, "Segoe UI", sans-serif';
-    ctx.fillText(weatherDateTimeLabel(current.time), photoX + 36, photoY + 108);
-
-    const temperature = isFiniteNumber(current.temperature_2m)
-      ? `${formatNumber(Math.round(current.temperature_2m))}°C`
-      : '—°C';
-    ctx.fillStyle = temperatureColor(current.temperature_2m);
-    ctx.font = '900 190px system-ui, -apple-system, "Segoe UI", sans-serif';
-    ctx.lineWidth = 10;
-    ctx.strokeStyle = 'rgba(8, 16, 30, 0.88)';
-    ctx.strokeText(temperature, photoX + 30, photoY + 355);
-    ctx.fillText(temperature, photoX + 30, photoY + 355);
-    ctx.shadowBlur = 0;
-    ctx.shadowOffsetY = 0;
-
-    const feels = isFiniteNumber(current.apparent_temperature)
-      ? `Sensación térmica: ${formatTemp(current.apparent_temperature)}`
-      : 'Sensación térmica: —';
-    const maxMin = `Máxima ${formatTemp(daily.temperature_2m_max?.[0])} · Mínima ${formatTemp(daily.temperature_2m_min?.[0])}`;
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '750 34px system-ui, -apple-system, "Segoe UI", sans-serif';
-    ctx.fillText(`${feels}  |  ${maxMin}`, photoX + 36, photoY + 414);
-
-    const stripY = photoY + photoHeight - 62;
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
-    ctx.fillRect(photoX, stripY, photoWidth, 62);
-    ctx.fillStyle = '#d6263d';
-    ctx.fillRect(photoX, stripY, 10, 62);
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '900 34px system-ui, -apple-system, "Segoe UI", sans-serif';
-    ctx.fillText(labelFromSummary(summary), photoX + 34, stripY + 42);
-
-    const metricY = 752;
-    const metricWidth = 480;
-    const metricHeight = 154;
-    const metricGap = 24;
-    drawShareMetric(
-      ctx, 48, metricY, metricWidth, metricHeight,
-      'Humedad',
-      isFiniteNumber(current.relative_humidity_2m)
-        ? `${formatNumber(Math.round(current.relative_humidity_2m))}%`
-        : '—',
-      'Humedad relativa del aire'
-    );
-    drawShareMetric(
-      ctx, 48 + metricWidth + metricGap, metricY, metricWidth, metricHeight,
-      'Viento',
-      isFiniteNumber(current.wind_speed_10m)
-        ? `${formatNumber(Math.round(current.wind_speed_10m))} km/h`
-        : '—',
-      isFiniteNumber(current.wind_gusts_10m)
-        ? `Ráfagas de ${formatNumber(Math.round(current.wind_gusts_10m))} km/h`
-        : `Desde el ${cardinalDirection(current.wind_direction_10m)}`
-    );
-    drawShareMetric(
-      ctx, 48, metricY + metricHeight + 24, metricWidth, metricHeight,
-      'Lluvia actual',
-      isFiniteNumber(current.precipitation)
-        ? `${formatNumber(current.precipitation, 1)} mm`
-        : '—',
-      'Precipitación registrada'
-    );
-    drawShareMetric(
-      ctx, 48 + metricWidth + metricGap, metricY + metricHeight + 24,
-      metricWidth, metricHeight,
-      'Prob. de lluvia hoy',
-      isFiniteNumber(daily.precipitation_probability_max?.[0])
-        ? `${formatNumber(Math.round(daily.precipitation_probability_max[0]))}%`
-        : '—',
-      'Probabilidad máxima del día',
-      rainColor(daily.precipitation_probability_max?.[0])
-    );
-
-    const interpretationText = truncateText(effectiveSummaryText(), 330);
-    ctx.save();
-    roundedRect(ctx, 48, 1114, 984, 142, 18);
-    ctx.fillStyle = '#fff3d6';
-    ctx.fill();
-    ctx.strokeStyle = '#d8c9ae';
     ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(28, 138);
+    ctx.lineTo(canvas.width - 28, 138);
     ctx.stroke();
-    ctx.fillStyle = '#d6263d';
-    ctx.fillRect(48, 1114, 10, 142);
     ctx.restore();
-    ctx.fillStyle = '#8a5a12';
-    ctx.font = '900 24px system-ui, -apple-system, "Segoe UI", sans-serif';
-    ctx.fillText(validInterpretation() ? 'INTERPRETACIÓN DE GEMINI' : 'RESUMEN DEL CLIMA', 82, 1152);
-    ctx.fillStyle = '#26364a';
-    ctx.font = '550 31px Georgia, "Times New Roman", serif';
-    wrapCanvasText(ctx, interpretationText, 912, 3).forEach((line, index) => {
-      ctx.fillText(line, 82, 1192 + index * 37);
+
+    definitions.forEach((definition, index) => {
+      drawTelegramPanel(
+        ctx, definition, summaries[index], photos[index], 24 + index * (372 + 18)
+      );
     });
 
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '900 32px system-ui, -apple-system, "Segoe UI", sans-serif';
-    ctx.fillText('nanarro.github.io/ClimaTempoal', 48, 1306);
-    ctx.fillStyle = '#9fb3c8';
-    ctx.font = '650 24px system-ui, -apple-system, "Segoe UI", sans-serif';
-    ctx.textAlign = 'right';
-    ctx.fillText('Datos de Open-Meteo', 1032, 1306);
-    ctx.textAlign = 'left';
+    const confidence = confidenceForBlocks(summaries);
+    drawCanvasTextFit(ctx, 'NIVEL DE CONFIANZA DEL PRONÓSTICO', 28, 678, 500, {
+      size: 22, minSize: 17, weight: 900, color: '#9fb3c8'
+    });
+    for (let index = 0; index < 4; index += 1) {
+      ctx.save();
+      roundedRect(ctx, 560 + index * 100, 656, 92, 18, 6);
+      ctx.fillStyle = index < confidence.segments ? confidence.color : '#34445c';
+      ctx.fill();
+      ctx.restore();
+    }
+    setCanvasFont(ctx, 20, 900);
+    const chipWidth = Math.ceil(ctx.measureText(confidence.label).width) + 28;
+    const chipX = canvas.width - 28 - chipWidth;
+    ctx.save();
+    roundedRect(ctx, chipX, 654, chipWidth, 22, 8);
+    ctx.fillStyle = confidence.color;
+    ctx.fill();
+    ctx.restore();
+    drawCanvasTextFit(ctx, confidence.label, chipX + chipWidth / 2, 671, chipWidth - 12, {
+      size: 20, minSize: 15, weight: 900,
+      color: confidence.label === 'MEDIA' ? '#1a1a1a' : '#ffffff',
+      align: 'center'
+    });
+
+    const generatedTime = new Intl.DateTimeFormat('es-419', {
+      timeZone: TIME_ZONE, hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+    }).format(new Date());
+    drawCanvasTextFit(
+      ctx,
+      `Fuente: Open-Meteo  •  Generado ${generatedTime} h  •  Protección Civil Tempoal`,
+      canvas.width / 2, 760, canvas.width - 80,
+      { size: 18, minSize: 14, weight: 650, color: '#9fb3c8', align: 'center' }
+    );
+    drawCanvasTextFit(
+      ctx, 'nanarro.github.io/ClimaTempoal', canvas.width / 2, 788, 420,
+      { size: 15, minSize: 12, weight: 750, color: '#9fb3c8', align: 'center' }
+    );
 
     const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
     if (!blob) throw new Error('No se pudo crear la imagen PNG');
 
     if (generatedShareCard?.url) URL.revokeObjectURL(generatedShareCard.url);
-    const stamp = String(current.time || '').replace(/[^0-9]/g, '').slice(0, 12) || 'actual';
-    const filename = `climatempoal-${stamp}.png`;
-    const shareText =
-      `Clima actual en Tempoal: ${temperature}, ${conditionForCode(current.weather_code, current.is_day).toLowerCase()}. ` +
-      `Consulta el monitor en ${SITE_URL}`;
+    const stamp = String(data.daily?.time?.[0] || '').replace(/[^0-9]/g, '') || 'hoy';
+    const filename = `climatempoal-tarjeta-${stamp}.png`;
+    const shareText = `La tarjeta de hoy en Tempoal. Consúltala también en ${SITE_URL}`;
     generatedShareCard = {
       blob,
       url: URL.createObjectURL(blob),
@@ -1299,7 +1480,7 @@ async function generateWhatsAppCard() {
     };
 
     elements.sharePreview.src = generatedShareCard.url;
-    elements.shareStatus.textContent = 'Vista previa lista. Pulsa Compartir para elegir WhatsApp u otra aplicación.';
+    elements.shareStatus.textContent = 'Así se verá la tarjeta de hoy. Pulsa Compartir para elegir WhatsApp u otra aplicación.';
     elements.whatsappFallbackLink.href =
       `https://wa.me/?text=${encodeURIComponent(shareText)}`;
     elements.whatsappFallbackLink.hidden = true;
@@ -1361,7 +1542,7 @@ async function shareGeneratedCard() {
 
   try {
     await navigator.share({
-      title: 'Clima actual en Tempoal',
+      title: 'La tarjeta de hoy en Tempoal',
       text: generatedShareCard.text,
       files: [file]
     });
@@ -1504,7 +1685,8 @@ elements.whatsappCardButton.addEventListener('click', generateWhatsAppCard);
 elements.shareButton.addEventListener('click', shareGeneratedCard);
 elements.downloadShareButton.addEventListener('click', () => {
   downloadGeneratedCard();
-  elements.shareStatus.textContent = 'Tarjeta PNG descargada.';
+  elements.whatsappFallbackLink.hidden = false;
+  elements.shareStatus.textContent = 'Tarjeta PNG descargada. Si quieres, abre WhatsApp y adjunta la imagen.';
 });
 elements.closeShareButton.addEventListener('click', () => elements.shareDialog.close());
 elements.closeShareActionButton.addEventListener('click', () => elements.shareDialog.close());
@@ -1552,7 +1734,7 @@ if (weatherCache?.data) {
   renderWeather(weatherCache.data);
   const age = Date.now() - weatherCache.fetchedAt;
   if (age < CACHE_TTL_MS) {
-    setStatus('ok', 'Datos recientes · actualización automática cada 10 minutos.', weatherCache);
+    setStatus('ok', 'Datos del clima listos.', weatherCache);
   } else {
     setStatus('', 'Mostrando el último dato guardado mientras se actualiza automáticamente.', weatherCache);
   }
