@@ -2,7 +2,7 @@
 
 const WEATHER_CACHE_KEY = 'climatempoal-weather-cache-v2';
 const THEME_KEY = 'climatempoal-theme';
-const THEME_BEFORE_AERO_KEY = 'climatempoal-theme-before-aero';
+const THEME_BEFORE_SECRET_KEY = 'climatempoal-theme-before-aero';
 const CACHE_TTL_MS = 10 * 60 * 1000;
 const INTERPRETATION_MAX_AGE_MS = 6 * 60 * 60 * 1000;
 const SITE_URL = 'https://nanarro.github.io/ClimaTempoal/';
@@ -14,6 +14,8 @@ const elements = {
   themeLabel: document.querySelector('#theme-label'),
   themeToast: document.querySelector('#theme-toast'),
   brandLogoWrap: document.querySelector('.brand-logo-wrap'),
+  managerName: document.querySelector('#manager-name'),
+  terminalStatusData: document.querySelector('#terminal-status-data'),
   themeColorMeta: document.querySelector('meta[name="theme-color"]'),
   statusLive: document.querySelector('#status-live'),
   weatherEffects: document.querySelector('#weather-effects'),
@@ -75,6 +77,7 @@ let latestSunrise = null;
 let latestSunset = null;
 let lastNormalTheme = 'light';
 let brandLogoTapTimes = [];
+let managerNameTapTimes = [];
 let themeToastTimer = null;
 
 function isFiniteNumber(value) {
@@ -603,33 +606,41 @@ function showThemeToast(message) {
   }, 3200);
 }
 
+function updateTerminalStatusData(isoTime) {
+  if (!elements.terminalStatusData) return;
+  elements.terminalStatusData.textContent = isoTime
+    ? `[DATO ${timeFromIso(isoTime)}]`
+    : '[DATO --:--]';
+}
+
 function setTheme(theme, save = false) {
-  const nextTheme = theme === 'aero' || theme === 'dark' ? theme : 'light';
+  const nextTheme = ['aero', 'terminal', 'dark'].includes(theme) ? theme : 'light';
   const currentTheme = document.documentElement.dataset.theme;
-  if (nextTheme === 'aero' && (currentTheme === 'light' || currentTheme === 'dark')) {
+  const isSecretTheme = nextTheme === 'aero' || nextTheme === 'terminal';
+  if (isSecretTheme && (currentTheme === 'light' || currentTheme === 'dark')) {
     lastNormalTheme = currentTheme;
-    try { localStorage.setItem(THEME_BEFORE_AERO_KEY, lastNormalTheme); } catch (_) { /* Sin persistencia del regreso. */ }
+    try { localStorage.setItem(THEME_BEFORE_SECRET_KEY, lastNormalTheme); } catch (_) { /* Sin persistencia del regreso. */ }
   } else if (nextTheme === 'light' || nextTheme === 'dark') {
     lastNormalTheme = nextTheme;
   }
   document.documentElement.dataset.theme = nextTheme;
   const isDark = nextTheme === 'dark';
-  const isAero = nextTheme === 'aero';
   const exitTheme = lastNormalTheme === 'dark' ? 'dark' : 'light';
   elements.themeToggle.setAttribute('aria-pressed', String(isDark));
   elements.themeToggle.setAttribute(
     'aria-label',
-    isAero
+    isSecretTheme
       ? `Salir del tema oculto y activar tema ${exitTheme === 'dark' ? 'oscuro' : 'claro'}`
       : (isDark ? 'Activar tema claro' : 'Activar tema oscuro')
   );
-  elements.themeLabel.textContent = isAero
+  elements.themeLabel.textContent = isSecretTheme
     ? (exitTheme === 'dark' ? 'Oscuro' : 'Claro')
     : (isDark ? 'Claro' : 'Oscuro');
   if (elements.themeColorMeta) {
     elements.themeColorMeta.setAttribute(
       'content',
-      isAero ? '#38bdf8' : (isDark ? '#0b1526' : '#ffffff')
+      nextTheme === 'terminal' ? '#03101f'
+        : (nextTheme === 'aero' ? '#38bdf8' : (isDark ? '#0b1526' : '#ffffff'))
     );
   }
   if (save) {
@@ -641,6 +652,12 @@ function activateAeroTheme() {
   if (document.documentElement.dataset.theme === 'aero') return;
   setTheme('aero', true);
   showThemeToast('Tema oculto: Frutiger Aero');
+}
+
+function activateTerminalTheme() {
+  if (document.documentElement.dataset.theme === 'terminal') return;
+  setTheme('terminal', true);
+  showThemeToast('MODO TERMINAL // ACCESO CONCEDIDO');
 }
 
 function readWeatherCache() {
@@ -666,6 +683,7 @@ function saveWeatherCache(cache) {
 
 function setStatus(kind, text, cache = weatherCache) {
   elements.statusLive.textContent = text;
+  updateTerminalStatusData(cache?.data?.current?.time);
   if (cache?.data?.current?.time) {
     elements.currentDataTime.textContent =
       `Dato de las ${timeFromIso(cache.data.current.time)} · se renueva cada 10 minutos`;
@@ -1234,6 +1252,7 @@ function renderCurrent(data) {
   elements.currentDataTime.textContent = current.time
     ? `Dato de las ${timeFromIso(current.time)} · se renueva cada 10 minutos`
     : 'Se renueva cada 10 minutos';
+  updateTerminalStatusData(current.time);
   const photoSummary = currentPhotoSummary(data);
   elements.currentPhoto.src = photoForSummary(photoSummary, current.is_day === 0);
   elements.currentPhoto.alt = `Foto de ${labelFromSummary(photoSummary).toLowerCase()} según el clima actual en Tempoal`;
@@ -2490,7 +2509,7 @@ async function loadArchive() {
 
 elements.themeToggle.addEventListener('click', () => {
   const current = document.documentElement.dataset.theme;
-  const next = current === 'aero'
+  const next = current === 'aero' || current === 'terminal'
     ? lastNormalTheme
     : (current === 'dark' ? 'light' : 'dark');
   setTheme(next, true);
@@ -2504,6 +2523,16 @@ elements.brandLogoWrap?.addEventListener('click', (event) => {
   if (brandLogoTapTimes.length >= 5) {
     brandLogoTapTimes = [];
     activateAeroTheme();
+  }
+});
+
+elements.managerName?.addEventListener('click', () => {
+  const now = Date.now();
+  managerNameTapTimes = managerNameTapTimes.filter((time) => now - time <= 4000);
+  managerNameTapTimes.push(now);
+  if (managerNameTapTimes.length >= 7) {
+    managerNameTapTimes = [];
+    activateTerminalTheme();
   }
 });
 
@@ -2558,20 +2587,29 @@ window.setInterval(() => {
 
 try {
   const savedTheme = localStorage.getItem(THEME_KEY);
-  const savedBeforeAero = localStorage.getItem(THEME_BEFORE_AERO_KEY);
+  const savedBeforeSecret = localStorage.getItem(THEME_BEFORE_SECRET_KEY);
   if (savedTheme === 'light' || savedTheme === 'dark') {
     lastNormalTheme = savedTheme;
-  } else if (savedBeforeAero === 'light' || savedBeforeAero === 'dark') {
-    lastNormalTheme = savedBeforeAero;
+  } else if (savedBeforeSecret === 'light' || savedBeforeSecret === 'dark') {
+    lastNormalTheme = savedBeforeSecret;
   } else {
     lastNormalTheme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
   }
 } catch (_) {
   lastNormalTheme = 'light';
 }
-const aeroRequestedInUrl = new URLSearchParams(window.location.search).get('tema') === 'aero';
-setTheme(document.documentElement.dataset.theme || 'light', aeroRequestedInUrl);
-if (aeroRequestedInUrl) showThemeToast('Tema oculto: Frutiger Aero');
+const requestedThemeInUrl = new URLSearchParams(window.location.search).get('tema');
+const aeroRequestedInUrl = requestedThemeInUrl === 'aero';
+const terminalRequestedInUrl = requestedThemeInUrl === 'terminal';
+setTheme(
+  document.documentElement.dataset.theme || 'light',
+  aeroRequestedInUrl || terminalRequestedInUrl
+);
+if (terminalRequestedInUrl) {
+  showThemeToast('MODO TERMINAL // ACCESO CONCEDIDO');
+} else if (aeroRequestedInUrl) {
+  showThemeToast('Tema oculto: Frutiger Aero');
+}
 if (weatherCache?.data) {
   renderWeather(weatherCache.data, weatherCache.ensemble || null);
   const age = Date.now() - weatherCache.fetchedAt;
