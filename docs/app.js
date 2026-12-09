@@ -16,6 +16,7 @@ const elements = {
   brandLogoWrap: document.querySelector('.brand-logo-wrap'),
   themeColorMeta: document.querySelector('meta[name="theme-color"]'),
   statusLive: document.querySelector('#status-live'),
+  weatherEffects: document.querySelector('#weather-effects'),
   currentDataTime: document.querySelector('#current-data-time'),
   notice: document.querySelector('#weather-notice'),
   currentPanel: document.querySelector('#current-panel'),
@@ -781,6 +782,381 @@ function updateSunArc(sunriseIso = latestSunrise, sunsetIso = latestSunset) {
   );
 }
 
+/* Efectos ambientales breves según el clima actual.
+   Una sola ráfaga de canvas por vez; entre ráfagas no corre rAF ni animación. */
+const AMBIENT_FORCED_EFFECT = (() => {
+  const requested = new URLSearchParams(window.location.search).get('efecto');
+  return ['nieve', 'viento', 'nubes', 'gotas', 'calor', 'niebla'].includes(requested)
+    ? requested
+    : null;
+})();
+const ambientReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+let ambientCurrent = null;
+let ambientParticles = [];
+let ambientBurstActive = false;
+let ambientBurstType = null;
+let ambientBurstStartedAt = 0;
+let ambientBurstDuration = 0;
+let ambientLastFrameAt = 0;
+let ambientLastBurstAt = 0;
+let ambientRaf = null;
+let ambientInitialTimer = null;
+let ambientRepeatTimer = null;
+let ambientInitialDone = false;
+let ambientCanvasWidth = 0;
+let ambientCanvasHeight = 0;
+let ambientScrollAnchorY = window.scrollY;
+let ambientScrollAnchorAt = performance.now();
+
+function ambientEffectForCurrent(current) {
+  if (!current) return null;
+  const code = current.weather_code;
+  const temp = current.temperature_2m;
+  const feels = current.apparent_temperature;
+  const cloud = current.cloud_cover;
+  const wind = current.wind_speed_10m;
+  const gusts = current.wind_gusts_10m;
+  const precipitation = Math.max(
+    isFiniteNumber(current.precipitation) ? current.precipitation : 0,
+    isFiniteNumber(current.rain) ? current.rain : 0,
+    isFiniteNumber(current.showers) ? current.showers : 0
+  );
+  const rainCodes = [51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82, 95, 96, 99];
+  const snowCodes = [71, 73, 75, 77, 85, 86];
+
+  if (rainCodes.includes(code) || precipitation > 0.05) return 'gotas';
+  if (code === 45 || code === 48) return 'niebla';
+  if (snowCodes.includes(code) ||
+      (isFiniteNumber(temp) && temp <= 14) ||
+      (isFiniteNumber(feels) && feels <= 13)) return 'nieve';
+
+  const direction = isFiniteNumber(current.wind_direction_10m)
+    ? ((current.wind_direction_10m % 360) + 360) % 360
+    : null;
+  const northWind = direction !== null && (direction <= 45 || direction >= 315);
+  if ((isFiniteNumber(gusts) && gusts >= 40) ||
+      (isFiniteNumber(wind) && wind >= 28 && northWind)) return 'viento';
+
+  if ((isFiniteNumber(temp) && temp >= 35) ||
+      (isFiniteNumber(feels) && feels >= 38)) return 'calor';
+  if (isFiniteNumber(cloud) && cloud >= 75) return 'nubes';
+  return null;
+}
+
+function ambientRandom(min, max) {
+  return min + Math.random() * (max - min);
+}
+
+function resizeAmbientCanvas() {
+  const canvas = elements.weatherEffects;
+  if (!canvas) return false;
+  const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+  ambientCanvasWidth = window.innerWidth;
+  ambientCanvasHeight = window.innerHeight;
+  canvas.width = Math.round(ambientCanvasWidth * dpr);
+  canvas.height = Math.round(ambientCanvasHeight * dpr);
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return false;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return true;
+}
+
+function createAmbientParticles(type) {
+  const w = ambientCanvasWidth;
+  const h = ambientCanvasHeight;
+  const counts = {
+    nieve: Math.max(24, Math.min(45, Math.round(w / 28))),
+    gotas: Math.max(24, Math.min(45, Math.round(w / 30))),
+    nubes: 7,
+    viento: 14,
+    niebla: 6,
+    calor: 5
+  };
+  const count = counts[type] || 0;
+  ambientParticles = Array.from({ length: count }, () => {
+    if (type === 'nieve') {
+      return {
+        x: ambientRandom(0, w), y: ambientRandom(-h, h),
+        r: ambientRandom(1.1, 3.2), vy: ambientRandom(20, 44),
+        phase: ambientRandom(0, Math.PI * 2), sway: ambientRandom(5, 13)
+      };
+    }
+    if (type === 'gotas') {
+      return {
+        x: ambientRandom(0, w + 80), y: ambientRandom(-h, h),
+        len: ambientRandom(10, 18), vy: ambientRandom(430, 650)
+      };
+    }
+    if (type === 'nubes') {
+      return {
+        x: ambientRandom(-160, w), y: ambientRandom(h * 0.06, h * 0.38),
+        scale: ambientRandom(0.65, 1.25), vx: ambientRandom(7, 16),
+        alpha: ambientRandom(0.1, 0.18)
+      };
+    }
+    if (type === 'viento') {
+      return {
+        x: ambientRandom(-220, w), y: ambientRandom(h * 0.08, h * 0.88),
+        len: ambientRandom(75, 175), vx: ambientRandom(270, 530),
+        phase: ambientRandom(0, Math.PI * 2), amp: ambientRandom(5, 13)
+      };
+    }
+    if (type === 'niebla') {
+      return {
+        x: ambientRandom(-w * 0.25, w), y: ambientRandom(h * 0.18, h * 0.92),
+        rx: ambientRandom(w * 0.28, w * 0.46), ry: ambientRandom(22, 46),
+        vx: ambientRandom(5, 13), alpha: ambientRandom(0.05, 0.1)
+      };
+    }
+    return { offset: Math.random(), speed: ambientRandom(0.1, 0.16) };
+  });
+}
+
+function clearAmbientTimers() {
+  if (ambientInitialTimer !== null) window.clearTimeout(ambientInitialTimer);
+  if (ambientRepeatTimer !== null) window.clearTimeout(ambientRepeatTimer);
+  ambientInitialTimer = null;
+  ambientRepeatTimer = null;
+}
+
+function stopAmbientBurst(scheduleRepeatAfter = false) {
+  if (ambientRaf !== null) window.cancelAnimationFrame(ambientRaf);
+  ambientRaf = null;
+  ambientBurstActive = false;
+  ambientBurstType = null;
+  ambientParticles = [];
+  const canvas = elements.weatherEffects;
+  if (canvas) {
+    const ctx = canvas.getContext('2d');
+    if (ctx) ctx.clearRect(0, 0, ambientCanvasWidth, ambientCanvasHeight);
+    canvas.style.opacity = '0';
+  }
+  if (scheduleRepeatAfter) scheduleAmbientRepeat();
+}
+
+function scheduleAmbientInitial(delay = 900) {
+  if (ambientInitialDone || ambientInitialTimer !== null || ambientBurstActive ||
+      ambientReducedMotion.matches || document.hidden) return;
+  if (ambientRepeatTimer !== null) window.clearTimeout(ambientRepeatTimer);
+  ambientRepeatTimer = null;
+  ambientInitialTimer = window.setTimeout(() => {
+    ambientInitialTimer = null;
+    startAmbientBurst(true);
+  }, delay);
+}
+
+function scheduleAmbientRepeat() {
+  if (!ambientInitialDone || ambientRepeatTimer !== null || ambientBurstActive ||
+      ambientReducedMotion.matches || document.hidden ||
+      !ambientEffectForCurrent(ambientCurrent)) return;
+  ambientRepeatTimer = window.setTimeout(() => {
+    ambientRepeatTimer = null;
+    startAmbientBurst(false);
+  }, ambientRandom(75000, 120000));
+}
+
+function updateAmbientEffect(current) {
+  ambientCurrent = current || null;
+  if (ambientReducedMotion.matches || document.hidden) return;
+  const type = AMBIENT_FORCED_EFFECT && !ambientInitialDone
+    ? AMBIENT_FORCED_EFFECT
+    : ambientEffectForCurrent(ambientCurrent);
+  if (!type) {
+    clearAmbientTimers();
+    if (ambientBurstActive) stopAmbientBurst(false);
+    return;
+  }
+  if (!ambientInitialDone) scheduleAmbientInitial(900);
+  else scheduleAmbientRepeat();
+}
+
+function startAmbientBurst(isInitial = false) {
+  if (ambientBurstActive || ambientReducedMotion.matches || document.hidden ||
+      !elements.weatherEffects) return false;
+  const type = isInitial && AMBIENT_FORCED_EFFECT
+    ? AMBIENT_FORCED_EFFECT
+    : ambientEffectForCurrent(ambientCurrent);
+  if (!type || !resizeAmbientCanvas()) return false;
+
+  clearAmbientTimers();
+  ambientBurstType = type;
+  createAmbientParticles(type);
+  ambientBurstActive = true;
+  ambientBurstStartedAt = performance.now();
+  ambientLastFrameAt = ambientBurstStartedAt;
+  ambientBurstDuration = ambientRandom(6500, 8000);
+  ambientLastBurstAt = Date.now();
+  if (isInitial) ambientInitialDone = true;
+  elements.weatherEffects.style.opacity = '1';
+  ambientRaf = window.requestAnimationFrame(drawAmbientFrame);
+  return true;
+}
+
+function drawAmbientFrame(now) {
+  if (!ambientBurstActive) return;
+  const canvas = elements.weatherEffects;
+  const ctx = canvas?.getContext('2d');
+  if (!ctx) {
+    stopAmbientBurst(false);
+    return;
+  }
+  const elapsed = now - ambientBurstStartedAt;
+  if (elapsed >= ambientBurstDuration) {
+    stopAmbientBurst(true);
+    return;
+  }
+  const dt = Math.min(0.05, Math.max(0, (now - ambientLastFrameAt) / 1000));
+  ambientLastFrameAt = now;
+  const envelope = Math.max(0, Math.min(
+    1, elapsed / 900, (ambientBurstDuration - elapsed) / 1400
+  ));
+  const w = ambientCanvasWidth;
+  const h = ambientCanvasHeight;
+  const theme = document.documentElement.dataset.theme;
+  ctx.clearRect(0, 0, w, h);
+
+  if (ambientBurstType === 'nieve') {
+    const windy = (isFiniteNumber(ambientCurrent?.wind_gusts_10m) &&
+        ambientCurrent.wind_gusts_10m >= 40) ||
+      (isFiniteNumber(ambientCurrent?.wind_speed_10m) &&
+        ambientCurrent.wind_speed_10m >= 28);
+    const drift = windy ? 30 : 7;
+    ctx.fillStyle = theme === 'light'
+      ? `rgba(105, 155, 195, ${0.72 * envelope})`
+      : `rgba(255, 255, 255, ${0.82 * envelope})`;
+    for (const p of ambientParticles) {
+      p.x += (drift + Math.sin(now / 720 + p.phase) * p.sway) * dt;
+      p.y += p.vy * dt;
+      if (p.y > h + 6) { p.y = -6; p.x = ambientRandom(0, w); }
+      if (p.x > w + 8) p.x = -8;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (ambientBurstType === 'gotas') {
+    ctx.strokeStyle = `rgba(70, 145, 220, ${0.38 * envelope})`;
+    ctx.lineWidth = 1.6;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    for (const p of ambientParticles) {
+      p.x -= 72 * dt;
+      p.y += p.vy * dt;
+      if (p.y > h + 22) { p.y = ambientRandom(-90, -18); p.x = ambientRandom(0, w + 80); }
+      ctx.moveTo(p.x, p.y);
+      ctx.lineTo(p.x - p.len * 0.16, p.y + p.len);
+    }
+    ctx.stroke();
+  } else if (ambientBurstType === 'nubes' || ambientBurstType === 'niebla') {
+    const fog = ambientBurstType === 'niebla';
+    for (const p of ambientParticles) {
+      p.x += p.vx * dt;
+      if (fog) {
+        if (p.x - p.rx > w) p.x = -p.rx;
+        ctx.fillStyle = theme === 'dark'
+          ? `rgba(190, 210, 230, ${p.alpha * envelope})`
+          : `rgba(235, 244, 250, ${p.alpha * 1.35 * envelope})`;
+        ctx.beginPath();
+        ctx.ellipse(p.x, p.y, p.rx, p.ry, 0, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        if (p.x > w + 190) p.x = -190;
+        ctx.fillStyle = theme === 'dark'
+          ? `rgba(190, 210, 230, ${p.alpha * envelope})`
+          : `rgba(255, 255, 255, ${p.alpha * 1.25 * envelope})`;
+        const s = p.scale;
+        ctx.beginPath();
+        ctx.ellipse(p.x, p.y, 58 * s, 20 * s, 0, 0, Math.PI * 2);
+        ctx.ellipse(p.x - 34 * s, p.y + 5 * s, 38 * s, 15 * s, 0, 0, Math.PI * 2);
+        ctx.ellipse(p.x + 36 * s, p.y + 5 * s, 42 * s, 16 * s, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  } else if (ambientBurstType === 'viento') {
+    ctx.strokeStyle = theme === 'light'
+      ? `rgba(70, 120, 165, ${0.34 * envelope})`
+      : `rgba(220, 240, 255, ${0.38 * envelope})`;
+    ctx.lineWidth = 2;
+    ctx.lineCap = 'round';
+    for (const p of ambientParticles) {
+      p.x += p.vx * dt;
+      if (p.x - p.len > w) {
+        p.x = ambientRandom(-260, -90);
+        p.y = ambientRandom(h * 0.08, h * 0.88);
+      }
+      const wave = Math.sin(now / 260 + p.phase) * p.amp;
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y);
+      ctx.quadraticCurveTo(p.x + p.len * 0.52, p.y - wave, p.x + p.len, p.y + wave * 0.35);
+      ctx.stroke();
+    }
+  } else if (ambientBurstType === 'calor') {
+    const gradient = ctx.createRadialGradient(
+      w / 2, -h * 0.28, 0, w / 2, -h * 0.28, Math.max(w, h) * 0.82
+    );
+    gradient.addColorStop(0, `rgba(255, 190, 70, ${0.2 * envelope})`);
+    gradient.addColorStop(0.55, `rgba(255, 150, 55, ${0.08 * envelope})`);
+    gradient.addColorStop(1, 'rgba(255, 140, 50, 0)');
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, w, h);
+    ctx.lineWidth = 2;
+    for (const p of ambientParticles) {
+      const progress = (elapsed / 1000 * p.speed + p.offset) % 1;
+      const y = progress * h * 0.58;
+      ctx.strokeStyle = `rgba(255, 165, 65, ${(1 - progress) * 0.16 * envelope})`;
+      ctx.beginPath();
+      for (let x = -20; x <= w + 20; x += 34) {
+        const waveY = y + Math.sin(x / 58 + now / 420 + p.offset * 9) * 6;
+        if (x === -20) ctx.moveTo(x, waveY);
+        else ctx.lineTo(x, waveY);
+      }
+      ctx.stroke();
+    }
+  }
+
+  ambientRaf = window.requestAnimationFrame(drawAmbientFrame);
+}
+
+window.addEventListener('scroll', () => {
+  const now = performance.now();
+  const elapsed = now - ambientScrollAnchorAt;
+  if (elapsed < 120) return;
+  const distance = Math.abs(window.scrollY - ambientScrollAnchorY);
+  const velocity = distance / (elapsed / 1000);
+  ambientScrollAnchorY = window.scrollY;
+  ambientScrollAnchorAt = now;
+  if (velocity >= 1400 && distance >= 160 && !ambientBurstActive &&
+      Date.now() - ambientLastBurstAt >= 45000) {
+    startAmbientBurst(false);
+  }
+}, { passive: true });
+
+window.addEventListener('resize', () => {
+  if (ambientBurstActive) resizeAmbientCanvas();
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    clearAmbientTimers();
+    if (ambientBurstActive) stopAmbientBurst(false);
+  } else if (!ambientInitialDone) {
+    const type = AMBIENT_FORCED_EFFECT || ambientEffectForCurrent(ambientCurrent);
+    if (type) scheduleAmbientInitial(900);
+  } else {
+    scheduleAmbientRepeat();
+  }
+});
+
+ambientReducedMotion.addEventListener?.('change', () => {
+  if (ambientReducedMotion.matches) {
+    clearAmbientTimers();
+    if (ambientBurstActive) stopAmbientBurst(false);
+  } else {
+    updateAmbientEffect(ambientCurrent);
+  }
+});
+
+if (AMBIENT_FORCED_EFFECT) scheduleAmbientInitial(700);
+
 function currentSummary(current) {
   const rain = isFiniteNumber(current.precipitation) ? current.precipitation : 0;
   const wind = isFiniteNumber(current.wind_speed_10m) ? current.wind_speed_10m : null;
@@ -910,6 +1286,8 @@ function renderCurrent(data) {
   elements.cloud.textContent = isFiniteNumber(current.cloud_cover)
     ? `${formatNumber(Math.round(current.cloud_cover))}%`
     : '—';
+
+  updateAmbientEffect(current);
 }
 
 function next24Hours(data) {
