@@ -3,14 +3,14 @@
 const WEATHER_CACHE_KEY = 'climatempoal-weather-cache-v1';
 const THEME_KEY = 'climatempoal-theme';
 const CACHE_TTL_MS = 10 * 60 * 1000;
-const MANUAL_COOLDOWN_MS = 60 * 1000;
+const INTERPRETATION_MAX_AGE_MS = 6 * 60 * 60 * 1000;
+const SITE_URL = 'https://nanarro.github.io/ClimaTempoal/';
 const FETCH_TIMEOUT_MS = 12000;
 const TIME_ZONE = 'America/Mexico_City';
 
 const elements = {
   themeToggle: document.querySelector('#theme-toggle'),
   themeLabel: document.querySelector('#theme-label'),
-  refreshButton: document.querySelector('#refresh-button'),
   statusDot: document.querySelector('#status-dot'),
   statusText: document.querySelector('#status-text'),
   statusTimes: document.querySelector('#status-times'),
@@ -20,6 +20,8 @@ const elements = {
   currentCondition: document.querySelector('#current-condition'),
   currentFeels: document.querySelector('#current-feels'),
   currentSummary: document.querySelector('#current-summary'),
+  summarySource: document.querySelector('#summary-source'),
+  whatsappCardButton: document.querySelector('#whatsapp-card-button'),
   sunrise: document.querySelector('#sunrise'),
   sunset: document.querySelector('#sunset'),
   uvMax: document.querySelector('#uv-max'),
@@ -40,13 +42,24 @@ const elements = {
   dialogClose: document.querySelector('#dialog-close'),
   dialogImage: document.querySelector('#dialog-image'),
   dialogCaption: document.querySelector('#dialog-caption'),
-  dialogLink: document.querySelector('#dialog-link')
+  dialogLink: document.querySelector('#dialog-link'),
+  shareDialog: document.querySelector('#share-dialog'),
+  sharePreview: document.querySelector('#share-preview'),
+  shareStatus: document.querySelector('#share-status'),
+  shareButton: document.querySelector('#share-button'),
+  downloadShareButton: document.querySelector('#download-share-button'),
+  closeShareButton: document.querySelector('#close-share-button'),
+  closeShareActionButton: document.querySelector('#close-share-action-button'),
+  whatsappFallbackLink: document.querySelector('#whatsapp-fallback-link')
 };
 
 let weatherCache = readWeatherCache();
 let isFetchingWeather = false;
-let lastWeatherAttemptAt = weatherCache?.fetchedAt || 0;
-let cooldownTimer = null;
+let latestWeatherData = weatherCache?.data || null;
+let localSummaryText = 'Estamos consultando la información más reciente disponible.';
+let interpretation = null;
+let lastInterpretationAttemptAt = 0;
+let generatedShareCard = null;
 
 function isFiniteNumber(value) {
   return typeof value === 'number' && Number.isFinite(value);
@@ -242,9 +255,65 @@ function currentSummary(current) {
   return parts.join(' ');
 }
 
+function validInterpretation() {
+  if (!interpretation?.text || !isFiniteNumber(interpretation.generatedAt)) return null;
+  const age = Date.now() - interpretation.generatedAt;
+  return age >= -15 * 60 * 1000 && age <= INTERPRETATION_MAX_AGE_MS
+    ? interpretation
+    : null;
+}
+
+function effectiveSummaryText() {
+  return validInterpretation()?.text || localSummaryText;
+}
+
+function updateSummary() {
+  const currentInterpretation = validInterpretation();
+  elements.currentSummary.textContent = effectiveSummaryText();
+  if (currentInterpretation) {
+    const time = new Intl.DateTimeFormat('es-419', {
+      timeZone: TIME_ZONE,
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23'
+    }).format(new Date(currentInterpretation.generatedAt));
+    const source = currentInterpretation.source || 'Gemini';
+    elements.summarySource.textContent = `Interpretación de ${source} · actualizada ${time}`;
+  } else {
+    elements.summarySource.textContent = 'Resumen automático de la web';
+  }
+}
+
+async function loadInterpretation() {
+  lastInterpretationAttemptAt = Date.now();
+  try {
+    const data = await fetchJsonWithTimeout('data/interpretacion.json', {
+      cache: 'no-cache',
+      headers: { Accept: 'application/json' }
+    });
+    const text = typeof data?.text === 'string' ? data.text.trim() : '';
+    const generatedAt = Date.parse(data?.generated_at || '');
+    interpretation = text && Number.isFinite(generatedAt)
+      ? {
+          text,
+          generatedAt,
+          weatherTime: typeof data.weather_time === 'string' ? data.weather_time : '',
+          source: typeof data.source === 'string' && data.source.trim()
+            ? data.source.trim()
+            : 'Gemini'
+        }
+      : null;
+  } catch (_) {
+    interpretation = null;
+  }
+  updateSummary();
+}
+
 function renderCurrent(data) {
+  latestWeatherData = data;
   const current = data.current || {};
   const today = data.daily || {};
+  elements.whatsappCardButton.disabled = !data.current;
   elements.currentIcon.innerHTML = weatherIconSvg(current.weather_code, current.is_day);
   elements.currentTemp.textContent = isFiniteNumber(current.temperature_2m)
     ? formatNumber(Math.round(current.temperature_2m))
@@ -253,7 +322,8 @@ function renderCurrent(data) {
   elements.currentFeels.textContent = isFiniteNumber(current.apparent_temperature)
     ? `Sensación térmica: ${formatTemp(current.apparent_temperature)}`
     : 'Sensación térmica: —';
-  elements.currentSummary.textContent = currentSummary(current);
+  localSummaryText = currentSummary(current);
+  updateSummary();
 
   elements.sunrise.textContent = timeFromIso(today.sunrise?.[0]);
   elements.sunset.textContent = timeFromIso(today.sunset?.[0]);
@@ -551,45 +621,21 @@ async function fetchJsonWithTimeout(url, options = {}) {
   }
 }
 
-function setRefreshLoading(loading) {
-  elements.refreshButton.classList.toggle('is-loading', loading);
-  elements.refreshButton.disabled = loading;
-  elements.refreshButton.setAttribute('aria-busy', String(loading));
-}
-
-function startCooldown() {
-  window.clearTimeout(cooldownTimer);
-  const remaining = MANUAL_COOLDOWN_MS - (Date.now() - lastWeatherAttemptAt);
-  if (remaining <= 0) return;
-  elements.refreshButton.disabled = true;
-  cooldownTimer = window.setTimeout(() => {
-    if (!isFetchingWeather) elements.refreshButton.disabled = false;
-  }, remaining);
-}
-
-async function refreshWeather({ force = false, manual = false } = {}) {
+async function refreshWeather() {
   if (isFetchingWeather) return;
 
-  const now = Date.now();
-  const cacheAge = weatherCache ? now - weatherCache.fetchedAt : Infinity;
-  if (!force && weatherCache && cacheAge < CACHE_TTL_MS) {
+  const cacheAge = weatherCache ? Date.now() - weatherCache.fetchedAt : Infinity;
+  if (weatherCache && cacheAge < CACHE_TTL_MS) {
     renderWeather(weatherCache.data);
-    setStatus('ok', 'Datos recientes guardados en este navegador.', weatherCache);
+    setStatus('ok', 'Datos recientes · actualización automática cada 10 minutos.', weatherCache);
     showNotice('');
     return;
   }
 
-  if (manual && now - lastWeatherAttemptAt < MANUAL_COOLDOWN_MS) {
-    const seconds = Math.ceil((MANUAL_COOLDOWN_MS - (now - lastWeatherAttemptAt)) / 1000);
-    setStatus('', `Espera ${seconds} segundos para volver a consultar y no saturar el servicio.`, weatherCache);
-    startCooldown();
-    return;
-  }
-
   isFetchingWeather = true;
-  lastWeatherAttemptAt = now;
-  setRefreshLoading(true);
-  setStatus('', weatherCache ? 'Actualizando datos del clima…' : 'Cargando datos del clima…', weatherCache);
+  setStatus('', weatherCache
+    ? 'Actualizando datos automáticamente…'
+    : 'Cargando datos del clima · actualización automática cada 10 minutos', weatherCache);
 
   try {
     const data = await fetchJsonWithTimeout(weatherApiUrl(), {
@@ -601,27 +647,374 @@ async function refreshWeather({ force = false, manual = false } = {}) {
     const cache = { fetchedAt: Date.now(), data };
     saveWeatherCache(cache);
     renderWeather(data);
-    setStatus('ok', 'Datos actualizados desde Open-Meteo.', cache);
+    setStatus('ok', 'Datos actualizados automáticamente · próxima revisión en 10 minutos.', cache);
     showNotice('');
   } catch (error) {
     if (weatherCache?.data) {
       renderWeather(weatherCache.data);
-      setStatus('error', 'No se pudo actualizar en este momento.', weatherCache);
+      setStatus('error', 'No se pudo actualizar automáticamente en este momento.', weatherCache);
       showNotice(
-        `No pudimos consultar Open-Meteo ahora. Se muestra el último dato guardado, consultado el ${formatQueryTime(weatherCache.fetchedAt)}.`
+        `No pudimos consultar Open-Meteo ahora. Se muestra el último dato guardado, consultado el ${formatQueryTime(weatherCache.fetchedAt)}. La web volverá a intentarlo automáticamente.`
       );
     } else {
-      setStatus('error', 'No se pudieron cargar los datos del clima.', null);
-      showNotice('No pudimos consultar Open-Meteo y todavía no hay datos guardados en este navegador. Revisa tu conexión e inténtalo de nuevo en un minuto.');
+      latestWeatherData = null;
+      elements.whatsappCardButton.disabled = true;
+      setStatus('error', 'No se pudieron cargar los datos del clima · reintento automático en unos minutos.', null);
+      showNotice('No pudimos consultar Open-Meteo y todavía no hay datos guardados en este navegador. La web volverá a intentarlo automáticamente.');
       elements.currentCondition.textContent = 'Datos no disponibles';
-      elements.currentSummary.textContent = 'La página seguirá disponible y podrás reintentar la consulta.';
+      localSummaryText = 'La página seguirá disponible y volverá a consultar el clima automáticamente.';
+      updateSummary();
       elements.hourlyChart.innerHTML = '<p class="empty-state">No se pudo cargar la gráfica por hora.</p>';
       elements.dailyGrid.innerHTML = '<p class="empty-state card">No se pudo cargar el pronóstico de la semana.</p>';
     }
   } finally {
     isFetchingWeather = false;
-    setRefreshLoading(false);
-    if (manual) startCooldown();
+  }
+}
+
+function loadImage(src) {
+  return new Promise((resolve) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => resolve(null);
+    image.src = src;
+  });
+}
+
+function roundedRect(ctx, x, y, width, height, radius) {
+  const r = Math.min(radius, width / 2, height / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + width - r, y);
+  ctx.quadraticCurveTo(x + width, y, x + width, y + r);
+  ctx.lineTo(x + width, y + height - r);
+  ctx.quadraticCurveTo(x + width, y + height, x + width - r, y + height);
+  ctx.lineTo(x + r, y + height);
+  ctx.quadraticCurveTo(x, y + height, x, y + height - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+}
+
+function drawImageContain(ctx, image, x, y, width, height) {
+  if (!image) return;
+  const scale = Math.min(width / image.naturalWidth, height / image.naturalHeight);
+  const drawWidth = image.naturalWidth * scale;
+  const drawHeight = image.naturalHeight * scale;
+  ctx.drawImage(
+    image,
+    x + (width - drawWidth) / 2,
+    y + (height - drawHeight) / 2,
+    drawWidth,
+    drawHeight
+  );
+}
+
+function truncateText(text, maxLength) {
+  const clean = String(text || '').replace(/\s+/g, ' ').trim();
+  if (clean.length <= maxLength) return clean;
+  const cut = clean.slice(0, maxLength - 1);
+  const lastSpace = cut.lastIndexOf(' ');
+  return `${(lastSpace > maxLength * 0.65 ? cut.slice(0, lastSpace) : cut).trim()}…`;
+}
+
+function wrapCanvasText(ctx, text, maxWidth, maxLines) {
+  const words = String(text || '').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
+  const lines = [];
+  let line = '';
+
+  for (const word of words) {
+    const candidate = line ? `${line} ${word}` : word;
+    if (ctx.measureText(candidate).width <= maxWidth || !line) {
+      line = candidate;
+    } else {
+      lines.push(line);
+      line = word;
+      if (lines.length === maxLines) break;
+    }
+  }
+  if (lines.length < maxLines && line) lines.push(line);
+
+  const usedWords = lines.join(' ').split(' ').filter(Boolean).length;
+  if (usedWords < words.length && lines.length) {
+    let last = lines[lines.length - 1];
+    while (last && ctx.measureText(`${last}…`).width > maxWidth) {
+      last = last.slice(0, -1).trim();
+    }
+    lines[lines.length - 1] = `${last}…`;
+  }
+  return lines;
+}
+
+function weatherDateTimeLabel(value) {
+  const match = typeof value === 'string'
+    ? value.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}:\d{2})/)
+    : null;
+  if (!match) return 'Hora del dato no indicada';
+  const [, year, month, day, time] = match;
+  const date = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
+  const weekday = new Intl.DateTimeFormat('es-419', {
+    timeZone: 'UTC',
+    weekday: 'long'
+  }).format(date);
+  const monthName = new Intl.DateTimeFormat('es-419', {
+    timeZone: 'UTC',
+    month: 'long'
+  }).format(date);
+  return `${weekday} ${Number(day)} de ${monthName} · ${time} h`;
+}
+
+function drawShareMetric(ctx, x, y, width, height, label, value, detail) {
+  ctx.save();
+  roundedRect(ctx, x, y, width, height, 28);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.13)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.fillStyle = '#bfe3ff';
+  ctx.font = '700 27px system-ui, -apple-system, "Segoe UI", sans-serif';
+  ctx.fillText(label.toUpperCase(), x + 30, y + 43);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '850 52px system-ui, -apple-system, "Segoe UI", sans-serif';
+  ctx.fillText(value, x + 30, y + 102);
+  ctx.fillStyle = '#d7e9f7';
+  ctx.font = '500 27px system-ui, -apple-system, "Segoe UI", sans-serif';
+  ctx.fillText(truncateText(detail, 34), x + 30, y + 136);
+  ctx.restore();
+}
+
+async function generateWhatsAppCard() {
+  if (!latestWeatherData?.current) {
+    showNotice('Todavía no hay datos del clima para generar la tarjeta. La web los consultará automáticamente.');
+    return;
+  }
+
+  const originalButtonContent = elements.whatsappCardButton.innerHTML;
+  elements.whatsappCardButton.disabled = true;
+  elements.whatsappCardButton.setAttribute('aria-busy', 'true');
+  elements.whatsappCardButton.textContent = 'Generando tarjeta…';
+
+  try {
+    const data = latestWeatherData;
+    const current = data.current || {};
+    const daily = data.daily || {};
+    const [brandLogo, civilLogo, governmentLogo] = await Promise.all([
+      loadImage('assets/climatempoal.jpg'),
+      loadImage('assets/proteccion-civil.png'),
+      loadImage('assets/gobierno-municipal.png')
+    ]);
+
+    const canvas = document.createElement('canvas');
+    canvas.width = 1080;
+    canvas.height = 1350;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas no disponible');
+
+    const gradient = ctx.createLinearGradient(0, 0, 1080, 1350);
+    gradient.addColorStop(0, '#082f57');
+    gradient.addColorStop(0.58, '#0b5cad');
+    gradient.addColorStop(1, '#087f78');
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    ctx.save();
+    roundedRect(ctx, 56, 48, 968, 158, 34);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    ctx.restore();
+    drawImageContain(ctx, brandLogo, 76, 68, 118, 118);
+    ctx.fillStyle = '#102033';
+    ctx.font = '850 54px system-ui, -apple-system, "Segoe UI", sans-serif';
+    ctx.fillText('ClimaTempoal', 214, 116);
+    ctx.fillStyle = '#52657a';
+    ctx.font = '600 30px system-ui, -apple-system, "Segoe UI", sans-serif';
+    ctx.fillText('Tempoal, Veracruz', 216, 160);
+    drawImageContain(ctx, civilLogo, 676, 66, 142, 122);
+    drawImageContain(ctx, governmentLogo, 842, 66, 142, 122);
+
+    ctx.fillStyle = '#ff6b5e';
+    ctx.beginPath();
+    ctx.arc(72, 258, 11, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 31px system-ui, -apple-system, "Segoe UI", sans-serif';
+    ctx.fillText('TIEMPO ACTUAL · EN VIVO', 98, 269);
+    ctx.fillStyle = '#d7e9f7';
+    ctx.font = '600 31px system-ui, -apple-system, "Segoe UI", sans-serif';
+    ctx.fillText(weatherDateTimeLabel(current.time), 64, 316);
+
+    const temperature = isFiniteNumber(current.temperature_2m)
+      ? `${formatNumber(Math.round(current.temperature_2m))}°C`
+      : '—°C';
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 205px system-ui, -apple-system, "Segoe UI", sans-serif';
+    ctx.fillText(temperature, 56, 515);
+
+    ctx.font = '850 58px system-ui, -apple-system, "Segoe UI", sans-serif';
+    ctx.fillText(conditionForCode(current.weather_code, current.is_day), 64, 592);
+    ctx.fillStyle = '#d7e9f7';
+    ctx.font = '600 36px system-ui, -apple-system, "Segoe UI", sans-serif';
+    const feels = isFiniteNumber(current.apparent_temperature)
+      ? `Sensación térmica: ${formatTemp(current.apparent_temperature)}`
+      : 'Sensación térmica: —';
+    const maxMin = `Máxima ${formatTemp(daily.temperature_2m_max?.[0])} · Mínima ${formatTemp(daily.temperature_2m_min?.[0])}`;
+    ctx.fillText(`${feels}  |  ${maxMin}`, 64, 648);
+
+    const metricY = 696;
+    const metricWidth = 464;
+    const metricHeight = 154;
+    const metricGap = 40;
+    drawShareMetric(
+      ctx, 56, metricY, metricWidth, metricHeight,
+      'Humedad',
+      isFiniteNumber(current.relative_humidity_2m)
+        ? `${formatNumber(Math.round(current.relative_humidity_2m))}%`
+        : '—',
+      'Humedad relativa del aire'
+    );
+    drawShareMetric(
+      ctx, 56 + metricWidth + metricGap, metricY, metricWidth, metricHeight,
+      'Viento',
+      isFiniteNumber(current.wind_speed_10m)
+        ? `${formatNumber(Math.round(current.wind_speed_10m))} km/h`
+        : '—',
+      isFiniteNumber(current.wind_gusts_10m)
+        ? `Ráfagas de ${formatNumber(Math.round(current.wind_gusts_10m))} km/h`
+        : `Desde el ${cardinalDirection(current.wind_direction_10m)}`
+    );
+    drawShareMetric(
+      ctx, 56, metricY + metricHeight + 28, metricWidth, metricHeight,
+      'Lluvia actual',
+      isFiniteNumber(current.precipitation)
+        ? `${formatNumber(current.precipitation, 1)} mm`
+        : '—',
+      'Precipitación registrada'
+    );
+    drawShareMetric(
+      ctx, 56 + metricWidth + metricGap, metricY + metricHeight + 28,
+      metricWidth, metricHeight,
+      'Prob. de lluvia hoy',
+      isFiniteNumber(daily.precipitation_probability_max?.[0])
+        ? `${formatNumber(Math.round(daily.precipitation_probability_max[0]))}%`
+        : '—',
+      'Probabilidad máxima del día'
+    );
+
+    const interpretationText = truncateText(effectiveSummaryText(), 330);
+    ctx.save();
+    roundedRect(ctx, 56, 1080, 968, 154, 28);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
+    ctx.fill();
+    ctx.restore();
+    ctx.fillStyle = '#0b5cad';
+    ctx.font = '850 25px system-ui, -apple-system, "Segoe UI", sans-serif';
+    ctx.fillText(validInterpretation() ? 'INTERPRETACIÓN DE GEMINI' : 'RESUMEN DEL CLIMA', 88, 1122);
+    ctx.fillStyle = '#102033';
+    ctx.font = '550 32px system-ui, -apple-system, "Segoe UI", sans-serif';
+    wrapCanvasText(ctx, interpretationText, 904, 3).forEach((line, index) => {
+      ctx.fillText(line, 88, 1164 + index * 39);
+    });
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '850 34px system-ui, -apple-system, "Segoe UI", sans-serif';
+    ctx.fillText('nanarro.github.io/ClimaTempoal', 64, 1292);
+    ctx.fillStyle = '#d7e9f7';
+    ctx.font = '600 25px system-ui, -apple-system, "Segoe UI", sans-serif';
+    ctx.textAlign = 'right';
+    ctx.fillText('Datos de Open-Meteo', 1016, 1292);
+    ctx.textAlign = 'left';
+
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+    if (!blob) throw new Error('No se pudo crear la imagen PNG');
+
+    if (generatedShareCard?.url) URL.revokeObjectURL(generatedShareCard.url);
+    const stamp = String(current.time || '').replace(/[^0-9]/g, '').slice(0, 12) || 'actual';
+    const filename = `climatempoal-${stamp}.png`;
+    const shareText =
+      `Clima actual en Tempoal: ${temperature}, ${conditionForCode(current.weather_code, current.is_day).toLowerCase()}. ` +
+      `Consulta el monitor en ${SITE_URL}`;
+    generatedShareCard = {
+      blob,
+      url: URL.createObjectURL(blob),
+      filename,
+      text: shareText
+    };
+
+    elements.sharePreview.src = generatedShareCard.url;
+    elements.shareStatus.textContent = 'Vista previa lista. Pulsa Compartir para elegir WhatsApp u otra aplicación.';
+    elements.whatsappFallbackLink.href =
+      `https://wa.me/?text=${encodeURIComponent(shareText)}`;
+    elements.whatsappFallbackLink.hidden = true;
+
+    if (typeof elements.shareDialog.showModal === 'function') {
+      elements.shareDialog.showModal();
+    } else {
+      downloadGeneratedCard();
+      showNotice('Tu navegador no admite la vista previa; la tarjeta PNG se descargó.');
+    }
+  } catch (_) {
+    showNotice('No se pudo generar la tarjeta para WhatsApp en este navegador. Inténtalo de nuevo en unos segundos.');
+  } finally {
+    elements.whatsappCardButton.innerHTML = originalButtonContent;
+    elements.whatsappCardButton.disabled = !latestWeatherData?.current;
+    elements.whatsappCardButton.removeAttribute('aria-busy');
+  }
+}
+
+function downloadGeneratedCard() {
+  if (!generatedShareCard) return;
+  const link = document.createElement('a');
+  link.href = generatedShareCard.url;
+  link.download = generatedShareCard.filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+}
+
+function fallbackWhatsAppShare() {
+  if (!generatedShareCard) return;
+  downloadGeneratedCard();
+  elements.whatsappFallbackLink.hidden = false;
+  elements.shareStatus.textContent =
+    'Este navegador no puede compartir la imagen directamente. Ya se descargó el PNG: abre WhatsApp con el enlace y adjunta manualmente la imagen descargada.';
+}
+
+async function shareGeneratedCard() {
+  if (!generatedShareCard) return;
+  const file = new File(
+    [generatedShareCard.blob],
+    generatedShareCard.filename,
+    { type: 'image/png' }
+  );
+  let canShareFile = false;
+  try {
+    canShareFile = Boolean(
+      navigator.share &&
+      (!navigator.canShare || navigator.canShare({ files: [file] }))
+    );
+  } catch (_) {
+    canShareFile = false;
+  }
+
+  if (!canShareFile) {
+    fallbackWhatsAppShare();
+    return;
+  }
+
+  try {
+    await navigator.share({
+      title: 'Clima actual en Tempoal',
+      text: generatedShareCard.text,
+      files: [file]
+    });
+    elements.shareStatus.textContent = 'Tarjeta compartida.';
+  } catch (error) {
+    if (error?.name === 'AbortError') {
+      elements.shareStatus.textContent = 'Compartir cancelado. La tarjeta sigue lista en la vista previa.';
+    } else {
+      fallbackWhatsAppShare();
+    }
   }
 }
 
@@ -750,8 +1143,20 @@ elements.themeToggle.addEventListener('click', () => {
   setTheme(next, true);
 });
 
-elements.refreshButton.addEventListener('click', () => {
-  refreshWeather({ force: true, manual: true });
+elements.whatsappCardButton.addEventListener('click', generateWhatsAppCard);
+elements.shareButton.addEventListener('click', shareGeneratedCard);
+elements.downloadShareButton.addEventListener('click', () => {
+  downloadGeneratedCard();
+  elements.shareStatus.textContent = 'Tarjeta PNG descargada.';
+});
+elements.closeShareButton.addEventListener('click', () => elements.shareDialog.close());
+elements.closeShareActionButton.addEventListener('click', () => elements.shareDialog.close());
+elements.shareDialog.addEventListener('click', (event) => {
+  const rect = elements.shareDialog.getBoundingClientRect();
+  const clickedOutside =
+    event.clientX < rect.left || event.clientX > rect.right ||
+    event.clientY < rect.top || event.clientY > rect.bottom;
+  if (clickedOutside) elements.shareDialog.close();
 });
 
 elements.dialogClose.addEventListener('click', () => elements.dialog.close());
@@ -764,13 +1169,25 @@ elements.dialog.addEventListener('click', (event) => {
 });
 
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') refreshWeather();
+  if (document.visibilityState === 'visible') {
+    refreshWeather();
+    if (Date.now() - lastInterpretationAttemptAt >= CACHE_TTL_MS) {
+      loadInterpretation();
+    }
+  }
 });
 
-window.addEventListener('online', () => refreshWeather());
+window.addEventListener('online', () => {
+  refreshWeather();
+  loadInterpretation();
+});
 
 window.setInterval(() => {
-  if (document.visibilityState === 'visible') refreshWeather();
+  if (document.visibilityState !== 'visible') return;
+  refreshWeather();
+  if (Date.now() - lastInterpretationAttemptAt >= CACHE_TTL_MS) {
+    loadInterpretation();
+  }
 }, 60 * 1000);
 
 setTheme(document.documentElement.dataset.theme || 'light');
@@ -778,10 +1195,11 @@ if (weatherCache?.data) {
   renderWeather(weatherCache.data);
   const age = Date.now() - weatherCache.fetchedAt;
   if (age < CACHE_TTL_MS) {
-    setStatus('ok', 'Datos recientes guardados en este navegador.', weatherCache);
+    setStatus('ok', 'Datos recientes · actualización automática cada 10 minutos.', weatherCache);
   } else {
-    setStatus('', 'Mostrando el último dato guardado mientras se actualiza.', weatherCache);
+    setStatus('', 'Mostrando el último dato guardado mientras se actualiza automáticamente.', weatherCache);
   }
 }
 refreshWeather();
+loadInterpretation();
 loadArchive();
