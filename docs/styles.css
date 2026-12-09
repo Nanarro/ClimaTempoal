@@ -256,7 +256,7 @@ h3 { font-size: 1rem; }
 .sun-card .eyebrow { color: #ffb3bc; }
 .sun-intro { margin: 7px 0 0; color: var(--soft); }
 .sun-arc-wrap { margin: 8px -4px 0; }
-.sun-arc { display: block; width: 100%; height: auto; overflow: visible; }
+.sun-arc { display: block; width: 100%; max-width: 520px; height: auto; aspect-ratio: 320 / 190; max-height: 230px; margin-inline: auto; overflow: visible; }
 .sun-arc-track {
   fill: none; stroke: rgba(159, 179, 200, 0.42); stroke-width: 2;
   stroke-dasharray: 2 7; stroke-linecap: round;
@@ -312,7 +312,7 @@ h3 { font-size: 1rem; }
 }
 .sun-time-sunset dt { justify-content: flex-end; }
 .sun-time dt svg {
-  width: 20px; height: 20px; fill: none; stroke: var(--gold);
+  flex: none; width: 20px; height: 20px; fill: none; stroke: var(--gold);
   stroke-linecap: round; stroke-linejoin: round; stroke-width: 2;
 }
 .sun-time dd { margin: 1px 0 0; font-size: 1.55rem; font-weight: 950; line-height: 1.15; }
@@ -329,7 +329,7 @@ h3 { font-size: 1rem; }
 }
 .sun-uv-label { display: inline-flex; align-items: center; gap: 7px; color: #ffffff; font-weight: 900; }
 .sun-uv-label svg {
-  width: 19px; height: 19px; fill: none; stroke: var(--gold);
+  flex: none; width: 19px; height: 19px; fill: none; stroke: var(--gold);
   stroke-linecap: round; stroke-linejoin: round; stroke-width: 2;
 }
 .sun-uv-label strong { color: #f2c94c; font-size: 1.05rem; }
