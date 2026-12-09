@@ -27,6 +27,7 @@ from src.cumple_ariz import (
     resumir_cumple_ariz,
 )
 from src.alertas import analizar_riesgos_climaticos, detectar_eventos_especiales
+from src.archivo_web import registrar_tarjeta_web
 from src.formato import (
     generar_caption_navidad,
     generar_caption_panorama,
@@ -304,7 +305,24 @@ def main():
     # falla su envío, el reporte de texto sigue siendo el envío principal)
     logger.info("\n📋 PASO 5: Enviando reporte a Telegram...")
     if ruta_tarjeta:
-        if not enviar_foto_telegram(ruta_tarjeta, caption_tarjeta):
+        if enviar_foto_telegram(ruta_tarjeta, caption_tarjeta):
+            # La web guarda solo esta tarjetita ya enviada. El workflow
+            # confirma después el archivo en el repositorio; si algo
+            # falla aquí, el reporte de Telegram no se ve afectado.
+            if os.environ.get("ARCHIVAR_TARJETA_WEB", "").strip().lower() in (
+                    "1", "true", "si", "sí", "yes"):
+                try:
+                    registrar_tarjeta_web(
+                        ruta_tarjeta,
+                        base_dir=os.path.dirname(os.path.abspath(__file__)),
+                        run_id=os.environ.get("GITHUB_RUN_ID"),
+                        run_number=os.environ.get("GITHUB_RUN_NUMBER"),
+                        run_attempt=os.environ.get("GITHUB_RUN_ATTEMPT"),
+                    )
+                except Exception as e:
+                    logger.warning(
+                        f"⚠️  No se pudo guardar la tarjeta para la web: {e}")
+        else:
             logger.warning("⚠️  No se pudo enviar la tarjeta, continúa el texto")
     if ruta_navidad:
         caption_navidad = generar_caption_navidad(
