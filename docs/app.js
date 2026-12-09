@@ -1,6 +1,6 @@
 'use strict';
 
-const WEATHER_CACHE_KEY = 'climatempoal-weather-cache-v1';
+const WEATHER_CACHE_KEY = 'climatempoal-weather-cache-v2';
 const THEME_KEY = 'climatempoal-theme';
 const CACHE_TTL_MS = 10 * 60 * 1000;
 const INTERPRETATION_MAX_AGE_MS = 6 * 60 * 60 * 1000;
@@ -57,6 +57,7 @@ const elements = {
 let weatherCache = readWeatherCache();
 let isFetchingWeather = false;
 let latestWeatherData = weatherCache?.data || null;
+let latestEnsembleData = weatherCache?.ensemble || null;
 let localSummaryText = 'Estamos consultando la información más reciente disponible.';
 let interpretation = null;
 let lastInterpretationAttemptAt = 0;
@@ -372,7 +373,70 @@ function currentPhotoSummary(data) {
   };
 }
 
-function summarizeTodayBlock(data, startHour, endHour) {
+function standardDeviation(values) {
+  const valid = values.filter(isFiniteNumber);
+  if (valid.length < 2) return 0;
+  const mean = average(valid);
+  return Math.sqrt(
+    valid.reduce((sum, value) => sum + (value - mean) ** 2, 0) / valid.length
+  );
+}
+
+// Igual que formato.extraer_ensemble_bloque en el bot de Telegram:
+// un miembro dice que llueve si acumula más de 0.1 mm en el bloque.
+function extractEnsembleBlock(ensemble, startHour, endHour, today) {
+  const hourly = ensemble?.hourly || {};
+  const times = Array.isArray(hourly.time) ? hourly.time : [];
+  if (!today || !times.length) return null;
+
+  const indices = times
+    .map((time, index) => ({ time, index }))
+    .filter(({ time }) => typeof time === 'string' &&
+      time.slice(0, 10) === today &&
+      Number(time.slice(11, 13)) >= startHour &&
+      Number(time.slice(11, 13)) < endHour)
+    .map(({ index }) => index);
+  if (!indices.length) return null;
+
+  const temperatureKeys = Object.keys(hourly)
+    .filter((key) => key.startsWith('temperature_2m_member'))
+    .sort();
+  const memberTempMeans = [];
+  let membersWithRain = 0;
+  let membersWithStrongRain = 0;
+  let memberCount = 0;
+
+  temperatureKeys.forEach((temperatureKey) => {
+    const suffix = temperatureKey.slice('temperature_2m'.length);
+    const precipitationKey = `precipitation${suffix}`;
+    const temperatures = indices
+      .map((index) => hourly[temperatureKey]?.[index])
+      .filter(isFiniteNumber);
+    const precipitations = indices
+      .map((index) => hourly[precipitationKey]?.[index])
+      .filter(isFiniteNumber);
+    if (!temperatures.length || !precipitations.length) return;
+
+    memberTempMeans.push(average(temperatures));
+    const accumulatedRain = precipitations.reduce((sum, value) => sum + value, 0);
+    if (accumulatedRain > 0.1) membersWithRain += 1;
+    if (accumulatedRain > 10) membersWithStrongRain += 1;
+    memberCount += 1;
+  });
+
+  if (!memberCount) return null;
+  return {
+    rainProbabilityEnsemble: Math.round(100 * membersWithRain / memberCount),
+    strongRainProbabilityEnsemble: Math.round(
+      100 * membersWithStrongRain / memberCount
+    ),
+    tempMeanEnsemble: Math.round(average(memberTempMeans) * 10) / 10,
+    tempSpread: Math.round(standardDeviation(memberTempMeans) * 10) / 10,
+    ensembleMembers: memberCount
+  };
+}
+
+function summarizeTodayBlock(data, startHour, endHour, ensemble = latestEnsembleData) {
   const hourly = data.hourly || {};
   const daily = data.daily || {};
   const today = daily.time?.[0];
@@ -396,13 +460,27 @@ function summarizeTodayBlock(data, startHour, endHour) {
   const clouds = values('cloud_cover').filter(isFiniteNumber);
 
   if (!temps.length) return null;
+  const deterministicRainProbability = probabilities.length
+    ? Math.max(...probabilities)
+    : null;
+  const ensembleSummary = extractEnsembleBlock(ensemble, startHour, endHour, today);
   return {
     code: dominantValue(values('weather_code')),
     tempMean: average(temps),
     feelsMean: average(feels),
     tempMin: Math.min(...temps),
     tempMax: Math.max(...temps),
-    rainProbability: probabilities.length ? Math.max(...probabilities) : null,
+    rainProbability: ensembleSummary
+      ? ensembleSummary.rainProbabilityEnsemble
+      : deterministicRainProbability,
+    rainProbabilityDeterministic: deterministicRainProbability,
+    rainProbabilityEnsemble: ensembleSummary?.rainProbabilityEnsemble ?? null,
+    strongRainProbabilityEnsemble:
+      ensembleSummary?.strongRainProbabilityEnsemble ?? null,
+    tempMeanEnsemble: ensembleSummary?.tempMeanEnsemble ?? null,
+    tempSpread: ensembleSummary?.tempSpread ?? null,
+    ensembleMembers: ensembleSummary?.ensembleMembers ?? null,
+    usesEnsemble: Boolean(ensembleSummary),
     rainMm: rain.length ? rain.reduce((sum, value) => sum + value, 0) : 0,
     windMin: winds.length ? Math.min(...winds) : null,
     windMax: winds.length ? Math.max(...winds) : null,
@@ -1014,7 +1092,8 @@ function renderDaily(data) {
   });
 }
 
-function renderWeather(data) {
+function renderWeather(data, ensemble = latestEnsembleData) {
+  latestEnsembleData = ensemble || null;
   renderCurrent(data);
   renderTodayBlocks(data);
   renderHourly(data);
@@ -1049,6 +1128,36 @@ function weatherApiUrl() {
   return `https://api.open-meteo.com/v1/forecast?${params.toString()}`;
 }
 
+function ensembleApiUrl() {
+  const params = new URLSearchParams({
+    latitude: '21.5189',
+    longitude: '-98.3867',
+    timezone: TIME_ZONE,
+    forecast_days: '1',
+    models: 'ecmwf_ifs025_ensemble',
+    hourly: 'temperature_2m,precipitation'
+  });
+  return `https://ensemble-api.open-meteo.com/v1/ensemble?${params.toString()}`;
+}
+
+async function fetchEnsemble() {
+  try {
+    const ensemble = await fetchJsonWithTimeout(ensembleApiUrl(), {
+      headers: { Accept: 'application/json' }
+    });
+    const hourly = ensemble?.hourly || {};
+    const hasMembers = Object.keys(hourly)
+      .some((key) => key.startsWith('temperature_2m_member'));
+    return Array.isArray(hourly.time) && hourly.time.length && hasMembers
+      ? ensemble
+      : null;
+  } catch (_) {
+    // El ensemble mejora la probabilidad, pero no debe tumbar la web:
+    // sin él se conserva el pronóstico determinista como respaldo.
+    return null;
+  }
+}
+
 async function fetchJsonWithTimeout(url, options = {}) {
   const controller = new AbortController();
   const timeout = window.setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
@@ -1066,7 +1175,7 @@ async function refreshWeather() {
 
   const cacheAge = weatherCache ? Date.now() - weatherCache.fetchedAt : Infinity;
   if (weatherCache && cacheAge < CACHE_TTL_MS) {
-    renderWeather(weatherCache.data);
+    renderWeather(weatherCache.data, weatherCache.ensemble || null);
     setStatus('ok', 'Datos del clima listos.', weatherCache);
     showNotice('');
     return;
@@ -1078,20 +1187,23 @@ async function refreshWeather() {
     : 'Cargando datos del clima · actualización automática cada 10 minutos', weatherCache);
 
   try {
-    const data = await fetchJsonWithTimeout(weatherApiUrl(), {
-      headers: { Accept: 'application/json' }
-    });
+    const [data, ensemble] = await Promise.all([
+      fetchJsonWithTimeout(weatherApiUrl(), {
+        headers: { Accept: 'application/json' }
+      }),
+      fetchEnsemble()
+    ]);
     if (!data?.current || !data?.hourly || !data?.daily) {
       throw new Error('Respuesta incompleta de Open-Meteo');
     }
-    const cache = { fetchedAt: Date.now(), data };
+    const cache = { fetchedAt: Date.now(), data, ensemble };
     saveWeatherCache(cache);
-    renderWeather(data);
+    renderWeather(data, ensemble);
     setStatus('ok', 'Datos del clima actualizados.', cache);
     showNotice('');
   } catch (error) {
     if (weatherCache?.data) {
-      renderWeather(weatherCache.data);
+      renderWeather(weatherCache.data, weatherCache.ensemble || null);
       setStatus('error', 'No se pudo actualizar automáticamente en este momento.', weatherCache);
       showNotice(
         `No pudimos consultar Open-Meteo ahora. Se muestra el último dato guardado, consultado el ${formatQueryTime(weatherCache.fetchedAt)}. La web volverá a intentarlo automáticamente.`
@@ -1209,6 +1321,30 @@ function telegramDateLabel(dateString) {
 }
 
 function confidenceForBlocks(summaries) {
+  const ensembleSummaries = summaries.filter((summary) =>
+    summary?.usesEnsemble &&
+    isFiniteNumber(summary.tempSpread) &&
+    isFiniteNumber(summary.rainProbabilityEnsemble)
+  );
+  if (summaries.length && ensembleSummaries.length === summaries.length) {
+    const meanSpread = average(
+      ensembleSummaries.map((summary) => summary.tempSpread)
+    );
+    const minimumRainAgreement = Math.min(...ensembleSummaries.map((summary) =>
+      Math.max(
+        summary.rainProbabilityEnsemble,
+        100 - summary.rainProbabilityEnsemble
+      )
+    ));
+    if (meanSpread <= 1.5 && minimumRainAgreement >= 80) {
+      return { label: 'ALTA', segments: 4, color: '#2ecc71' };
+    }
+    if (meanSpread >= 3.0 || minimumRainAgreement < 60) {
+      return { label: 'BAJA', segments: 2, color: '#f2994a' };
+    }
+    return { label: 'MEDIA', segments: 3, color: '#f2c94c' };
+  }
+
   const probs = summaries.map((summary) => summary?.rainProbability || 0);
   const spread = probs.length ? Math.max(...probs) - Math.min(...probs) : 0;
   const directions = new Set(
@@ -1603,9 +1739,12 @@ async function generateWhatsAppCard() {
     const generatedTime = new Intl.DateTimeFormat('es-419', {
       timeZone: TIME_ZONE, hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
     }).format(new Date());
+    const usesEnsemble = summaries.some((summary) => summary?.usesEnsemble);
     drawCanvasTextFit(
       ctx,
-      `Fuente: Open-Meteo  •  Generado ${generatedTime} h  •  Protección Civil Tempoal`,
+      usesEnsemble
+        ? `Fuente: Open-Meteo  •  Ensemble ECMWF  •  Generado ${generatedTime} h  •  Protección Civil Tempoal`
+        : `Fuente: Open-Meteo  •  Generado ${generatedTime} h  •  Protección Civil Tempoal`,
       canvas.width / 2, 760, canvas.width - 80,
       { size: 18, minSize: 14, weight: 650, color: '#9fb3c8', align: 'center' }
     );
@@ -1880,7 +2019,7 @@ window.setInterval(() => {
 
 setTheme(document.documentElement.dataset.theme || 'light');
 if (weatherCache?.data) {
-  renderWeather(weatherCache.data);
+  renderWeather(weatherCache.data, weatherCache.ensemble || null);
   const age = Date.now() - weatherCache.fetchedAt;
   if (age < CACHE_TTL_MS) {
     setStatus('ok', 'Datos del clima listos.', weatherCache);
