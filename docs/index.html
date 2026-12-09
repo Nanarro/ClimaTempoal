@@ -12,14 +12,17 @@
       try {
         const saved = localStorage.getItem('climatempoal-theme');
         const preferred = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-        document.documentElement.dataset.theme = saved === 'dark' || saved === 'light' ? saved : preferred;
+        const requested = new URLSearchParams(window.location.search).get('tema');
+        document.documentElement.dataset.theme = requested === 'aero' || saved === 'aero'
+          ? 'aero'
+          : (saved === 'dark' || saved === 'light' ? saved : preferred);
       } catch (_) {
         document.documentElement.dataset.theme = 'light';
       }
     })();
   </script>
-  <link rel="stylesheet" href="styles.css?v=20261209-solarc2">
-  <script src="app.js?v=20261209-solarc2" defer></script>
+  <link rel="stylesheet" href="styles.css?v=20261209-aero1">
+  <script src="app.js?v=20261209-aero1" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#contenido">Saltar al contenido</a>
@@ -49,6 +52,7 @@
   </header>
 
   <p class="visually-hidden" id="status-live" aria-live="polite"></p>
+  <div class="theme-toast" id="theme-toast" role="status" aria-live="polite" hidden></div>
 
   <main class="container" id="contenido">
     <div class="notice" id="weather-notice" role="status" hidden></div>
