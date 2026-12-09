@@ -1,0 +1,58 @@
+name: Interpretación web Gemini
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Cada 3 horas. GitHub puede retrasar el arranque; la web
+    # conserva el texto anterior si una corrida se retrasa o falla.
+    - cron: '17 */3 * * *'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: interpretacion-web
+  cancel-in-progress: false
+
+jobs:
+  interpretacion:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: 📥 Descargar código
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: 🐍 Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: 📦 Instalar dependencias
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: 🤖 Generar interpretación con Gemini
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          PYTHONUNBUFFERED: '1'
+        run: |
+          python scripts/generar_interpretacion_web.py
+
+      - name: 🌐 Publicar interpretación en la web
+        run: |
+          if [ -z "$(git status --porcelain -- docs/data/interpretacion.json)" ]; then
+            echo "La interpretación no cambió."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/data/interpretacion.json
+          git commit -m "Actualizar interpretación Gemini de la web"
+          git pull --rebase origin main
+          git push origin HEAD:main
