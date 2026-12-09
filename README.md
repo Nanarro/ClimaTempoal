@@ -7,6 +7,8 @@
 
   *Reporte diario para Protección Civil de Tempoal, Veracruz.*
 
+  [**🌐 Abrir el monitor web**](https://nanarro.github.io/ClimaTempoal/)
+
   ![Reporte diario](https://github.com/Nanarro/ClimaTempoal/actions/workflows/main.yml/badge.svg)
   ![Python 3.11](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)
   ![Hecho en Tempoal](https://img.shields.io/badge/hecho%20en-Tempoal%2C%20Veracruz-FFD166)
@@ -40,6 +42,7 @@ La idea es simple: **que cualquier persona entienda el clima de hoy**, no solo q
 - 🎄 **¿Frío en Navidad?** — en temporada, una gráfica con la distribución de la mínima para la noche del 24 al 25 de diciembre: en qué rango cae lo más probable, no solo la probabilidad de frío.
 - 📊 **Confianza real** — la lluvia y la confianza no son un cálculo del bot: se miden con el ensemble de ECMWF, el mismo modelo corrido 51 veces para ver en qué coinciden sus miembros.
 - 📢 **Alertas** — si hay algún evento meteorológico en las próximas 24 horas, el reporte lo avisa.
+- 🌐 **Monitor web** — clima actual, próximas 24 horas, pronóstico de 7 días y archivo de las tarjetas diarias enviadas a Telegram, con tema claro u oscuro.
 
 ---
 
@@ -72,7 +75,9 @@ La idea es simple: **que cualquier persona entienda el clima de hoy**, no solo q
 │   ├── narrador.py             # El panorama semanal con Gemini
 │   ├── tarjeta.py              # La tarjeta diaria (imagen)
 │   ├── grafica_navidad.py      # La gráfica de frío para Navidad
+│   ├── archivo_web.py          # Guarda la tarjeta enviada para la web
 │   └── telegram_bot.py         # Envío a Telegram
+├── docs/                       # Monitor web de GitHub Pages + archivo
 ├── assets/fondos/              # Fotos de los paneles de la tarjeta
 ├── scripts/prueba_privada.py   # Prueba todo sin enviar nada
 └── tests/                      # Pruebas unitarias
