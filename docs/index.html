@@ -18,8 +18,8 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="styles.css">
-  <script src="app.js" defer></script>
+  <link rel="stylesheet" href="styles.css?v=20261209-solarc2">
+  <script src="app.js?v=20261209-solarc2" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#contenido">Saltar al contenido</a>
@@ -87,7 +87,7 @@
         <p class="sun-intro">De que sale a que se mete, así va el día.</p>
 
         <div class="sun-arc-wrap">
-          <svg class="sun-arc" id="sun-arc" viewBox="0 0 320 190" role="img"
+          <svg class="sun-arc" id="sun-arc" viewBox="0 0 320 190" width="320" height="190" style="display:block;width:100%;max-width:520px;height:auto;margin-inline:auto" role="img"
                aria-label="Arco del sol. Estamos esperando la hora del amanecer y el atardecer.">
             <defs>
               <linearGradient id="sun-arc-gradient" x1="0%" y1="0%" x2="100%" y2="0%">
@@ -104,36 +104,36 @@
               </radialGradient>
             </defs>
 
-            <path class="sun-arc-track" d="M36 148 A124 124 0 0 1 284 148"></path>
+            <path class="sun-arc-track" d="M36 148 A124 124 0 0 1 284 148" fill="none" stroke="#9fb3c8" stroke-opacity="0.42" stroke-width="2" stroke-dasharray="2 7" stroke-linecap="round"></path>
             <path class="sun-arc-progress" id="sun-arc-progress"
-                  d="M36 148 A124 124 0 0 1 284 148" pathLength="100"></path>
+                  d="M36 148 A124 124 0 0 1 284 148" pathLength="100" fill="none" stroke="url(#sun-arc-gradient)" stroke-width="4" stroke-linecap="round" stroke-dasharray="0 100"></path>
             <g class="sun-arc-ticks" aria-hidden="true">
-              <path d="M36 148v9M72 72l6 6M160 24v10M248 72l-6 6M284 148v9"></path>
+              <path d="M36 148v9M72 72l6 6M160 24v10M248 72l-6 6M284 148v9" fill="none" stroke="#9fb3c8" stroke-opacity="0.62" stroke-width="2" stroke-linecap="round"></path>
             </g>
 
             <g class="sun-marker" id="sun-marker" transform="translate(36 156)">
               <circle class="sun-halo" r="25" fill="url(#sun-glow-gradient)"></circle>
               <g class="sun-rays" aria-hidden="true">
-                <path d="M0-19v-6M13.4-13.4l4.3-4.3M19 0h6M13.4 13.4l4.3 4.3M0 19v6M-13.4 13.4l-4.3 4.3M-19 0h-6M-13.4-13.4l-4.3-4.3"></path>
+                <path d="M0-19v-6M13.4-13.4l4.3-4.3M19 0h6M13.4 13.4l4.3 4.3M0 19v6M-13.4 13.4l-4.3 4.3M-19 0h-6M-13.4-13.4l-4.3-4.3" fill="none" stroke="#f2c94c" stroke-width="2.4" stroke-linecap="round"></path>
               </g>
-              <circle class="sun-core" r="11"></circle>
+              <circle class="sun-core" r="11" fill="#f6c453" stroke="#fff0b3" stroke-width="2"></circle>
             </g>
 
-            <path class="sun-horizon" d="M18 148h284"></path>
+            <path class="sun-horizon" d="M18 148h284" fill="none" stroke="#ffffff" stroke-opacity="0.72" stroke-width="2" stroke-linecap="round"></path>
           </svg>
         </div>
 
         <dl class="sun-times">
           <div class="sun-time sun-time-sunrise">
             <dt>
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18h16M6 18a6 6 0 0 1 12 0M12 5V2M5.6 8.6 3.8 6.8M18.4 8.6l1.8-1.8"></path></svg>
+              <svg viewBox="0 0 24 24" width="20" height="20" style="flex:none" fill="none" stroke="#f2c94c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 18h16M6 18a6 6 0 0 1 12 0M12 5V2M5.6 8.6 3.8 6.8M18.4 8.6l1.8-1.8" fill="none"></path></svg>
               Amanecer
             </dt>
             <dd id="sunrise">—</dd>
           </div>
           <div class="sun-time sun-time-sunset">
             <dt>
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18h16M6 18a6 6 0 0 1 12 0M12 2v3M5.6 6.8l1.8 1.8M18.4 6.8l-1.8 1.8"></path></svg>
+              <svg viewBox="0 0 24 24" width="20" height="20" style="flex:none" fill="none" stroke="#f2c94c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 18h16M6 18a6 6 0 0 1 12 0M12 2v3M5.6 6.8l1.8 1.8M18.4 6.8l-1.8 1.8" fill="none"></path></svg>
               Atardecer
             </dt>
             <dd id="sunset">—</dd>
@@ -144,7 +144,7 @@
 
         <div class="sun-uv">
           <span class="sun-uv-label">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"></path></svg>
+            <svg viewBox="0 0 24 24" width="19" height="19" style="flex:none" fill="none" stroke="#f2c94c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="none"></circle><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" fill="none"></path></svg>
             UV máximo <strong id="uv-max">—</strong>
           </span>
           <span class="sun-uv-note" id="uv-note">El índice UV ayuda a decidir protección contra el sol.</span>
