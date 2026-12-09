@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="es-419" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Monitor del clima en Tempoal, Veracruz, con datos de Open-Meteo y archivo de tarjetas diarias de ClimaTempoal.">
+  <meta name="theme-color" content="#0b5cad">
+  <title>ClimaTempoal · Monitor del clima en Tempoal, Veracruz</title>
+  <link rel="icon" href="assets/climatempoal.png" type="image/png">
+  <script>
+    (() => {
+      try {
+        const saved = localStorage.getItem('climatempoal-theme');
+        const preferred = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        document.documentElement.dataset.theme = saved === 'dark' || saved === 'light' ? saved : preferred;
+      } catch (_) {
+        document.documentElement.dataset.theme = 'light';
+      }
+    })();
+  </script>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#contenido">Saltar al contenido</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="./" aria-label="ClimaTempoal, inicio">
+        <span class="brand-logo-wrap">
+          <img class="brand-logo" src="assets/climatempoal.png" alt="" width="64" height="64">
+        </span>
+        <span class="brand-text">
+          <strong>ClimaTempoal</strong>
+          <span>Monitor del clima en Tempoal, Veracruz</span>
+        </span>
+      </a>
+
+      <div class="header-side">
+        <div class="institutional-logos" aria-label="Logotipos institucionales">
+          <img src="assets/proteccion-civil.png" alt="Protección Civil Tempoal" width="72" height="72">
+          <img src="assets/gobierno-municipal.png" alt="Gobierno Municipal de Tempoal" width="72" height="72">
+        </div>
+        <div class="header-actions">
+          <button class="icon-button" id="theme-toggle" type="button" aria-pressed="false" aria-label="Activar tema oscuro">
+            <svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"></path></svg>
+            <svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 15.5A8.5 8.5 0 0 1 8.5 3.5 8.5 8.5 0 1 0 20.5 15.5Z"></path></svg>
+            <span id="theme-label">Oscuro</span>
+          </button>
+          <button class="refresh-button" id="refresh-button" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 3v5h-5"></path></svg>
+            <span>Actualizar</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <div class="status-bar">
+    <div class="container status-inner" aria-live="polite">
+      <span class="status-dot" id="status-dot" aria-hidden="true"></span>
+      <p id="status-text">Cargando datos del clima…</p>
+      <p class="status-times" id="status-times"></p>
+    </div>
+  </div>
+
+  <main class="container" id="contenido">
+    <div class="notice" id="weather-notice" role="status" hidden></div>
+
+    <section class="hero-grid" aria-labelledby="ahora-title">
+      <article class="card current-card">
+        <div class="section-heading">
+          <p class="eyebrow">Ahora mismo</p>
+          <h1 id="ahora-title">Clima actual en Tempoal</h1>
+        </div>
+        <div class="current-main">
+          <div class="weather-icon" id="current-icon" aria-hidden="true"></div>
+          <div>
+            <p class="current-temp"><span id="current-temp">—</span><span class="degree">°C</span></p>
+            <p class="current-condition" id="current-condition">Cargando condición…</p>
+            <p class="current-feels" id="current-feels">Sensación térmica: —</p>
+          </div>
+        </div>
+        <p class="current-summary" id="current-summary">Estamos consultando la información más reciente disponible.</p>
+      </article>
+
+      <aside class="card sun-card" aria-labelledby="sol-title">
+        <p class="eyebrow">Hoy</p>
+        <h2 id="sol-title">Sol e índice UV</h2>
+        <dl class="sun-list">
+          <div>
+            <dt>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18h16M6 18a6 6 0 0 1 12 0M12 5V2M5.6 8.6 3.8 6.8M18.4 8.6l1.8-1.8"></path></svg>
+              Amanecer
+            </dt>
+            <dd id="sunrise">—</dd>
+          </div>
+          <div>
+            <dt>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18h16M6 18a6 6 0 0 1 12 0M12 2v3M5.6 6.8l1.8 1.8M18.4 6.8l-1.8 1.8"></path></svg>
+              Atardecer
+            </dt>
+            <dd id="sunset">—</dd>
+          </div>
+          <div>
+            <dt>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"></path></svg>
+              UV máximo
+            </dt>
+            <dd id="uv-max">—</dd>
+          </div>
+        </dl>
+        <p class="small-note" id="uv-note">El índice UV ayuda a decidir protección contra el sol.</p>
+      </aside>
+    </section>
+
+    <section aria-labelledby="metricas-title">
+      <div class="section-heading section-heading-row">
+        <div>
+          <p class="eyebrow">Condiciones actuales</p>
+          <h2 id="metricas-title">Mediciones principales</h2>
+        </div>
+      </div>
+      <div class="metrics-grid">
+        <article class="card metric-card">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3s6 6.2 6 10.2A6 6 0 0 1 6 13.2C6 9.2 12 3 12 3Z"></path></svg>
+          <h3>Humedad</h3>
+          <p class="metric-value" id="metric-humidity">—</p>
+          <p class="metric-detail">Humedad relativa del aire</p>
+        </article>
+        <article class="card metric-card">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 15a5 5 0 1 1 .9-9.9A6 6 0 0 1 19.5 8 4.5 4.5 0 0 1 18 17H8"></path><path d="m9 19-1 2M14 19l-1 2M19 19l-1 2"></path></svg>
+          <h3>Lluvia actual</h3>
+          <p class="metric-value" id="metric-rain">—</p>
+          <p class="metric-detail" id="metric-rain-detail">Precipitación registrada</p>
+        </article>
+        <article class="card metric-card">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h10a3 3 0 1 0-3-3M2 12h15a3 3 0 1 1-3 3M4 16h7"></path></svg>
+          <h3>Viento</h3>
+          <p class="metric-value" id="metric-wind">—</p>
+          <p class="metric-detail" id="metric-wind-detail">Dirección y ráfagas</p>
+        </article>
+        <article class="card metric-card">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 15a8 8 0 1 1 16 0"></path><path d="m12 15 4-5"></path><circle cx="12" cy="15" r="1.5"></circle><path d="M3 19h18"></path></svg>
+          <h3>Presión</h3>
+          <p class="metric-value" id="metric-pressure">—</p>
+          <p class="metric-detail" id="metric-pressure-detail">Presión al nivel del mar</p>
+        </article>
+        <article class="card metric-card">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18a5 5 0 1 1 .9-9.9A6 6 0 0 1 19.5 10 4.5 4.5 0 0 1 18 18H7Z"></path></svg>
+          <h3>Nubosidad</h3>
+          <p class="metric-value" id="metric-cloud">—</p>
+          <p class="metric-detail">Cobertura de nubes</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="card chart-card" aria-labelledby="horas-title">
+      <div class="section-heading section-heading-row">
+        <div>
+          <p class="eyebrow">Pronóstico por hora</p>
+          <h2 id="horas-title">Próximas 24 horas</h2>
+        </div>
+        <div class="chart-legend" aria-hidden="true">
+          <span><i class="legend-line"></i>Temperatura</span>
+          <span><i class="legend-bar"></i>Probabilidad de lluvia</span>
+        </div>
+      </div>
+      <div class="chart-wrap" id="hourly-chart" role="img" aria-label="Gráfica de temperatura y probabilidad de lluvia para las próximas 24 horas. Cargando datos.">
+        <p class="empty-state">Cargando gráfica…</p>
+      </div>
+      <div class="hourly-summary" id="hourly-summary" aria-label="Resumen cada tres horas"></div>
+    </section>
+
+    <section aria-labelledby="dias-title">
+      <div class="section-heading section-heading-row">
+        <div>
+          <p class="eyebrow">Pronóstico extendido</p>
+          <h2 id="dias-title">Próximos 7 días</h2>
+        </div>
+      </div>
+      <div class="daily-grid" id="daily-grid">
+        <p class="empty-state card">Cargando pronóstico de la semana…</p>
+      </div>
+    </section>
+
+    <section class="archive-section" aria-labelledby="archivo-title">
+      <div class="section-heading section-heading-row">
+        <div>
+          <p class="eyebrow">Archivo diario</p>
+          <h2 id="archivo-title">Tarjetas enviadas a Telegram</h2>
+          <p class="section-copy">Aquí se guardará únicamente la tarjeta de cada envío, sin el texto completo del reporte.</p>
+        </div>
+      </div>
+      <div id="archive-content">
+        <p class="empty-state card">Cargando archivo de tarjetas…</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div>
+        <strong>ClimaTempoal</strong>
+        <p>Información para Tempoal, Veracruz. Datos meteorológicos de <a href="https://open-meteo.com/" rel="noopener noreferrer">Open-Meteo</a>.</p>
+      </div>
+      <p>El monitor se actualiza como máximo cada 10 minutos para cuidar el servicio de datos.</p>
+    </div>
+  </footer>
+
+  <dialog class="card-dialog" id="card-dialog" aria-labelledby="dialog-title">
+    <div class="dialog-header">
+      <h2 id="dialog-title">Tarjeta ClimaTempoal</h2>
+      <button class="icon-button dialog-close" id="dialog-close" type="button" aria-label="Cerrar imagen">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"></path></svg>
+      </button>
+    </div>
+    <img id="dialog-image" alt="">
+    <p id="dialog-caption"></p>
+    <a id="dialog-link" href="#" target="_blank" rel="noopener noreferrer">Abrir imagen completa en otra pestaña</a>
+  </dialog>
+
+  <noscript>
+    <div class="container noscript">Esta página necesita JavaScript para consultar el clima y mostrar el archivo de tarjetas.</div>
+  </noscript>
+</body>
+</html>
