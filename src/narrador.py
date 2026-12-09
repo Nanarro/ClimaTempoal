@@ -703,7 +703,8 @@ def construir_prompt_dia(datos, ensemble=None):
 
 
 def obtener_narrativa_dia(datos, ensemble=None, api_key=None,
-                          modelo=MODELO_GEMINI, groq_api_key=None):
+                          modelo=MODELO_GEMINI, groq_api_key=None,
+                          permitir_respaldo_groq=True):
     """
     Pide a Gemini la narrativa del día (best-effort, nunca lanza
     excepciones). Devuelve el párrafo validado o None.
@@ -720,8 +721,9 @@ def obtener_narrativa_dia(datos, ensemble=None, api_key=None,
             logger.info("🤖 Narrativa del día: sin llave GEMINI_API_KEY, "
                         "se omite")
             return None
-        llave_groq = (groq_api_key
-                      or os.environ.get("GROQ_API_KEY") or "").strip()
+        llave_groq = ((groq_api_key
+                       or os.environ.get("GROQ_API_KEY") or "").strip()
+                      if permitir_respaldo_groq else "")
         daily = (datos or {}).get('daily') or {}
         if not daily.get('time'):
             logger.warning("🤖 Narrativa del día: sin datos diarios, "
