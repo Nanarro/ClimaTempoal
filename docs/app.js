@@ -2,6 +2,7 @@
 
 const WEATHER_CACHE_KEY = 'climatempoal-weather-cache-v2';
 const THEME_KEY = 'climatempoal-theme';
+const THEME_BEFORE_AERO_KEY = 'climatempoal-theme-before-aero';
 const CACHE_TTL_MS = 10 * 60 * 1000;
 const INTERPRETATION_MAX_AGE_MS = 6 * 60 * 60 * 1000;
 const SITE_URL = 'https://nanarro.github.io/ClimaTempoal/';
@@ -11,6 +12,9 @@ const TIME_ZONE = 'America/Mexico_City';
 const elements = {
   themeToggle: document.querySelector('#theme-toggle'),
   themeLabel: document.querySelector('#theme-label'),
+  themeToast: document.querySelector('#theme-toast'),
+  brandLogoWrap: document.querySelector('.brand-logo-wrap'),
+  themeColorMeta: document.querySelector('meta[name="theme-color"]'),
   statusLive: document.querySelector('#status-live'),
   currentDataTime: document.querySelector('#current-data-time'),
   notice: document.querySelector('#weather-notice'),
@@ -68,6 +72,9 @@ let lastInterpretationAttemptAt = 0;
 let generatedShareCard = null;
 let latestSunrise = null;
 let latestSunset = null;
+let lastNormalTheme = 'light';
+let brandLogoTapTimes = [];
+let themeToastTimer = null;
 
 function isFiniteNumber(value) {
   return typeof value === 'number' && Number.isFinite(value);
@@ -252,12 +259,12 @@ function applyTemperatureStyle(element, value, useGradient = false) {
   }
 }
 
-function rainColor(probability) {
-  if (!isFiniteNumber(probability)) return '#ffffff';
+function rainColor(probability, fallback = '#ffffff') {
+  if (!isFiniteNumber(probability)) return fallback;
   if (probability >= 70) return '#eb5757';
   if (probability >= 50) return '#f2994a';
   if (probability >= 20) return '#f2c94c';
-  return '#ffffff';
+  return fallback;
 }
 
 function average(values) {
@@ -558,13 +565,13 @@ function renderTodayBlocks(data) {
     const cellData = [
       ['Lluvia', isFiniteNumber(summary.rainProbability)
         ? `${formatNumber(Math.round(summary.rainProbability))}%` : '—',
-        rainColor(summary.rainProbability)],
+        rainColor(summary.rainProbability, 'currentColor')],
       ['Viento', isFiniteNumber(summary.windMax)
         ? `${shortWindDirection(summary.windDirection)} ${formatNumber(Math.round(summary.windMax))} km/h` : '—',
-        '#ffffff'],
+        'currentColor'],
       ['Presión', isFiniteNumber(summary.pressure)
         ? `${formatNumber(Math.round(summary.pressure))} hPa` : '—',
-        '#ffffff']
+        'currentColor']
     ];
     cellData.forEach(([name, value, color]) => {
       const cell = document.createElement('div');
@@ -583,16 +590,56 @@ function renderTodayBlocks(data) {
   });
 }
 
+function showThemeToast(message) {
+  if (!elements.themeToast) return;
+  elements.themeToast.textContent = message;
+  elements.themeToast.hidden = false;
+  window.requestAnimationFrame(() => elements.themeToast.classList.add('is-visible'));
+  window.clearTimeout(themeToastTimer);
+  themeToastTimer = window.setTimeout(() => {
+    elements.themeToast.classList.remove('is-visible');
+    window.setTimeout(() => { elements.themeToast.hidden = true; }, 240);
+  }, 3200);
+}
+
 function setTheme(theme, save = false) {
-  const nextTheme = theme === 'dark' ? 'dark' : 'light';
+  const nextTheme = theme === 'aero' || theme === 'dark' ? theme : 'light';
+  const currentTheme = document.documentElement.dataset.theme;
+  if (nextTheme === 'aero' && (currentTheme === 'light' || currentTheme === 'dark')) {
+    lastNormalTheme = currentTheme;
+    try { localStorage.setItem(THEME_BEFORE_AERO_KEY, lastNormalTheme); } catch (_) { /* Sin persistencia del regreso. */ }
+  } else if (nextTheme === 'light' || nextTheme === 'dark') {
+    lastNormalTheme = nextTheme;
+  }
   document.documentElement.dataset.theme = nextTheme;
   const isDark = nextTheme === 'dark';
+  const isAero = nextTheme === 'aero';
+  const exitTheme = lastNormalTheme === 'dark' ? 'dark' : 'light';
   elements.themeToggle.setAttribute('aria-pressed', String(isDark));
-  elements.themeToggle.setAttribute('aria-label', isDark ? 'Activar tema claro' : 'Activar tema oscuro');
-  elements.themeLabel.textContent = isDark ? 'Claro' : 'Oscuro';
+  elements.themeToggle.setAttribute(
+    'aria-label',
+    isAero
+      ? `Salir del tema oculto y activar tema ${exitTheme === 'dark' ? 'oscuro' : 'claro'}`
+      : (isDark ? 'Activar tema claro' : 'Activar tema oscuro')
+  );
+  elements.themeLabel.textContent = isAero
+    ? (exitTheme === 'dark' ? 'Oscuro' : 'Claro')
+    : (isDark ? 'Claro' : 'Oscuro');
+  if (elements.themeColorMeta) {
+    elements.themeColorMeta.setAttribute(
+      'content',
+      isAero ? '#38bdf8' : (isDark ? '#0b1526' : '#ffffff')
+    );
+  }
   if (save) {
     try { localStorage.setItem(THEME_KEY, nextTheme); } catch (_) { /* El tema sigue activo en esta visita. */ }
   }
+}
+
+function activateAeroTheme() {
+  if (document.documentElement.dataset.theme === 'aero') return;
+  setTheme('aero', true);
+  showThemeToast('Tema oculto: Frutiger Aero');
 }
 
 function readWeatherCache() {
@@ -925,7 +972,7 @@ function renderHourly(data) {
   const bars = hours.map((hour, index) => {
     const probability = isFiniteNumber(hour.rainProbability) ? Math.min(100, Math.max(0, hour.rainProbability)) : 0;
     const barHeight = (probability / 100) * plotHeight;
-    return `<rect class="rain-bar" fill="${rainColor(probability)}" x="${xFor(index) - barWidth / 2}" y="${baseline - barHeight}" width="${barWidth}" height="${barHeight}" rx="4"><title>${timeFromIso(hour.time)}: ${formatNumber(probability)}% de probabilidad de lluvia</title></rect>`;
+    return `<rect class="rain-bar" fill="${rainColor(probability, '#8ec9e8')}" x="${xFor(index) - barWidth / 2}" y="${baseline - barHeight}" width="${barWidth}" height="${barHeight}" rx="4"><title>${timeFromIso(hour.time)}: ${formatNumber(probability)}% de probabilidad de lluvia</title></rect>`;
   }).join('');
 
   const points = hours
@@ -971,7 +1018,7 @@ function renderHourly(data) {
     rain.textContent = isFiniteNumber(hour.rainProbability)
       ? `Lluvia ${formatNumber(Math.round(hour.rainProbability))}%`
       : 'Lluvia —';
-    rain.style.color = rainColor(hour.rainProbability);
+    rain.style.color = rainColor(hour.rainProbability, 'currentColor');
     chip.append(time, temp, rain);
     elements.hourlySummary.append(chip);
   });
@@ -1131,7 +1178,7 @@ function renderDaily(data) {
     rainBrief.textContent = isFiniteNumber(rainProbability)
       ? `Lluvia ${formatNumber(Math.round(rainProbability))}%`
       : 'Lluvia —';
-    rainBrief.style.color = rainColor(rainProbability);
+    rainBrief.style.color = rainColor(rainProbability, 'currentColor');
     summaryWeather.append(icon, temps, rainBrief);
 
     const chevron = document.createElement('span');
@@ -1156,7 +1203,7 @@ function renderDaily(data) {
     const rainRow = addDetail(details, 'Lluvia', isFiniteNumber(rainProbability)
       ? `${formatNumber(Math.round(rainProbability))}%`
       : '—');
-    rainRow.querySelector('dd').style.color = rainColor(rainProbability);
+    rainRow.querySelector('dd').style.color = rainColor(rainProbability, 'currentColor');
     addDetail(details, 'Acumulado', isFiniteNumber(rainSum)
       ? `${formatNumber(rainSum, 1)} mm`
       : '—');
@@ -2064,8 +2111,22 @@ async function loadArchive() {
 }
 
 elements.themeToggle.addEventListener('click', () => {
-  const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  const current = document.documentElement.dataset.theme;
+  const next = current === 'aero'
+    ? lastNormalTheme
+    : (current === 'dark' ? 'light' : 'dark');
   setTheme(next, true);
+});
+
+elements.brandLogoWrap?.addEventListener('click', (event) => {
+  event.preventDefault();
+  const now = Date.now();
+  brandLogoTapTimes = brandLogoTapTimes.filter((time) => now - time <= 3000);
+  brandLogoTapTimes.push(now);
+  if (brandLogoTapTimes.length >= 5) {
+    brandLogoTapTimes = [];
+    activateAeroTheme();
+  }
 });
 
 elements.whatsappCardButton.addEventListener('click', generateWhatsAppCard);
@@ -2117,7 +2178,22 @@ window.setInterval(() => {
   }
 }, 60 * 1000);
 
-setTheme(document.documentElement.dataset.theme || 'light');
+try {
+  const savedTheme = localStorage.getItem(THEME_KEY);
+  const savedBeforeAero = localStorage.getItem(THEME_BEFORE_AERO_KEY);
+  if (savedTheme === 'light' || savedTheme === 'dark') {
+    lastNormalTheme = savedTheme;
+  } else if (savedBeforeAero === 'light' || savedBeforeAero === 'dark') {
+    lastNormalTheme = savedBeforeAero;
+  } else {
+    lastNormalTheme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  }
+} catch (_) {
+  lastNormalTheme = 'light';
+}
+const aeroRequestedInUrl = new URLSearchParams(window.location.search).get('tema') === 'aero';
+setTheme(document.documentElement.dataset.theme || 'light', aeroRequestedInUrl);
+if (aeroRequestedInUrl) showThemeToast('Tema oculto: Frutiger Aero');
 if (weatherCache?.data) {
   renderWeather(weatherCache.data, weatherCache.ensemble || null);
   const age = Date.now() - weatherCache.fetchedAt;
