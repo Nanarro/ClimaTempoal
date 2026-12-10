@@ -362,6 +362,80 @@ h3 { font-size: 1rem; }
   50% { opacity: 1; transform: scale(1.08); }
 }
 @keyframes sun-rays-turn { to { transform: rotate(360deg); } }
+
+/* Noche: la lunita recorre el mismo arco hacia el amanecer. */
+.moon-stars, .moon-marker-art { display: none; }
+.sun-card.is-night {
+  --strong-surface: #101d33;
+  --strong-text: #ffffff;
+  --strong-muted: #b8c7dd;
+  --strong-border: #365173;
+  --cell-bg: #0b1729;
+  --cell-text: #ffffff;
+  background:
+    radial-gradient(circle at 50% 30%, rgba(147, 197, 253, 0.16), transparent 44%),
+    linear-gradient(90deg, rgba(59, 92, 145, 0.2), rgba(16, 29, 51, 0.06) 34%,
+      rgba(16, 29, 51, 0.06) 66%, rgba(59, 92, 145, 0.2)),
+    var(--strong-surface);
+}
+.sun-card.is-night .eyebrow { color: #93c5fd; }
+.sun-card.is-night .sun-marker-art { display: none; }
+.sun-card.is-night .moon-stars,
+.sun-card.is-night .moon-marker-art { display: block; }
+.sun-card.is-night .sun-arc-track { stroke: rgba(147, 197, 253, 0.42); }
+.sun-card.is-night .sun-arc-progress {
+  stroke: url(#moon-arc-gradient);
+  filter: drop-shadow(0 0 5px rgba(147, 197, 253, 0.34));
+}
+.sun-card.is-night .sun-arc-ticks path { stroke: rgba(184, 199, 221, 0.62); }
+.sun-card.is-night .sun-horizon { stroke: rgba(226, 232, 240, 0.72); }
+.moon-stars circle, .moon-stars path { fill: #dbeafe; opacity: 0.78; }
+.moon-halo {
+  transform-box: fill-box; transform-origin: center;
+  animation: sun-halo-pulse 4.2s ease-in-out infinite;
+}
+.moon-core {
+  fill: url(#moon-gradient); stroke: #e0f2fe; stroke-width: 1.6;
+  filter: drop-shadow(0 0 7px rgba(147, 197, 253, 0.58));
+}
+.moon-crater { fill: rgba(100, 140, 190, 0.34); }
+.sun-card.is-night .sun-time dt svg { stroke: #93c5fd; }
+.sun-card.is-night .sun-status { border-left-color: #93c5fd; }
+html[data-theme="light"] .sun-card.is-night {
+  --strong-surface: #e8eefb;
+  --strong-text: #17263b;
+  --strong-muted: #52657f;
+  --strong-border: #b9c8df;
+  --cell-bg: #f4f7fd;
+  --cell-text: #17263b;
+  background:
+    radial-gradient(circle at 50% 30%, rgba(147, 197, 253, 0.28), transparent 44%),
+    linear-gradient(180deg, #dbeafe, #eef2ff),
+    var(--strong-surface);
+}
+html[data-theme="light"] .sun-card.is-night .eyebrow { color: #315f9e; }
+html[data-theme="light"] .sun-card.is-night .sun-arc-track { stroke: rgba(71, 106, 154, 0.42); }
+html[data-theme="light"] .sun-card.is-night .sun-arc-ticks path { stroke: rgba(71, 106, 154, 0.58); }
+html[data-theme="light"] .sun-card.is-night .sun-horizon { stroke: rgba(71, 106, 154, 0.7); }
+html[data-theme="light"] .moon-stars circle,
+html[data-theme="light"] .moon-stars path { fill: #6f8fba; opacity: 0.72; }
+html[data-theme="light"] .sun-card.is-night .sun-time dt svg { stroke: #315f9e; }
+html[data-theme="light"] .sun-card.is-night .sun-status { border-left-color: #6f9fd8; }
+html[data-theme="aero"] .sun-card.is-night {
+  --strong-text: #073b5c;
+  --strong-muted: #285d78;
+  --cell-bg: rgba(232, 250, 255, 0.78);
+  --cell-text: #073b5c;
+  background:
+    radial-gradient(circle at 50% 28%, rgba(255,255,255,0.72), transparent 42%),
+    linear-gradient(180deg, rgba(186,230,253,0.72), rgba(224,242,254,0.5)),
+    rgba(255,255,255,0.58);
+}
+html[data-theme="aero"] .sun-card.is-night .eyebrow { color: #075985; }
+html[data-theme="aero"] .moon-stars circle,
+html[data-theme="aero"] .moon-stars path { fill: #0284c7; opacity: 0.58; }
+html[data-theme="aero"] .sun-card.is-night .sun-time dt svg { stroke: #075985; }
+html[data-theme="aero"] .sun-card.is-night .sun-status { border-left-color: #38bdf8; }
 .sun-times {
   display: grid; grid-template-columns: 1fr 1fr;
   margin: 2px 0 0; padding-top: 14px;
@@ -1049,6 +1123,27 @@ html[data-theme="terminal"] .sun-horizon { stroke: #ffffff; stroke-opacity: 1; }
 html[data-theme="terminal"] .sun-halo,
 html[data-theme="terminal"] .sun-rays { display: none !important; }
 html[data-theme="terminal"] .sun-core { fill: #ffff00; stroke: #ffffff; }
+html[data-theme="terminal"] .sun-card.is-night {
+  --strong-surface: #000080;
+  --strong-text: #ffffff;
+  --strong-muted: #c0c0c0;
+  --strong-border: #ffffff;
+  --cell-bg: #000060;
+  --cell-text: #ffffff;
+  background: #000080;
+}
+html[data-theme="terminal"] .sun-card.is-night .eyebrow { color: #00ff00; }
+html[data-theme="terminal"] .sun-card.is-night .sun-arc-track { stroke: #00ffff; stroke-opacity: 1; }
+html[data-theme="terminal"] .sun-card.is-night .sun-arc-progress { stroke: #00ffff; }
+html[data-theme="terminal"] .sun-card.is-night .sun-arc-ticks path { stroke: #c0c0c0; stroke-opacity: 1; }
+html[data-theme="terminal"] .sun-card.is-night .sun-horizon { stroke: #ffffff; stroke-opacity: 1; }
+html[data-theme="terminal"] .moon-halo { display: none !important; }
+html[data-theme="terminal"] .moon-core { fill: #ffffff; stroke: #00ffff; }
+html[data-theme="terminal"] .moon-crater { fill: #000080; }
+html[data-theme="terminal"] .moon-stars circle,
+html[data-theme="terminal"] .moon-stars path { fill: #ffffff; opacity: 1; }
+html[data-theme="terminal"] .sun-card.is-night .sun-time dt svg { stroke: #00ffff; }
+html[data-theme="terminal"] .sun-card.is-night .sun-status { border-left-color: #00ff00; }
 html[data-theme="terminal"] .sun-times { border-top: 1px dotted #c0c0c0; }
 html[data-theme="terminal"] .sun-time-sunset { border-left: 1px dotted #c0c0c0; }
 html[data-theme="terminal"] .sun-time dt { color: #00ffff; }
@@ -1265,5 +1360,5 @@ html[data-theme="terminal"] .terminal-status-data { flex: none; }
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
   }
-  .sun-halo, .sun-rays { animation: none !important; }
+  .sun-halo, .sun-rays, .moon-halo { animation: none !important; }
 }

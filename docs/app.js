@@ -29,8 +29,16 @@ const elements = {
   currentSummary: document.querySelector('#current-summary'),
   summarySource: document.querySelector('#summary-source'),
   whatsappCardButton: document.querySelector('#whatsapp-card-button'),
-  sunrise: document.querySelector('#sunrise'),
-  sunset: document.querySelector('#sunset'),
+  sunCard: document.querySelector('#sun-card'),
+  sunEyebrow: document.querySelector('#sun-eyebrow'),
+  sunTitle: document.querySelector('#sol-title'),
+  sunIntro: document.querySelector('#sun-intro'),
+  sunLeftIcon: document.querySelector('#sun-left-icon'),
+  sunLeftLabel: document.querySelector('#sun-left-label'),
+  sunLeftTime: document.querySelector('#sun-left-time'),
+  sunRightIcon: document.querySelector('#sun-right-icon'),
+  sunRightLabel: document.querySelector('#sun-right-label'),
+  sunRightTime: document.querySelector('#sun-right-time'),
   sunArc: document.querySelector('#sun-arc'),
   sunArcProgress: document.querySelector('#sun-arc-progress'),
   sunMarker: document.querySelector('#sun-marker'),
@@ -75,6 +83,7 @@ let lastInterpretationAttemptAt = 0;
 let generatedShareCard = null;
 let latestSunrise = null;
 let latestSunset = null;
+let latestNextSunrise = null;
 let lastNormalTheme = 'light';
 let brandLogoTapTimes = [];
 let managerNameTapTimes = [];
@@ -757,61 +766,160 @@ function formatSunDuration(milliseconds) {
   return minutes ? `${hours} h ${minutes} min` : `${hours} h`;
 }
 
-function updateSunArc(sunriseIso = latestSunrise, sunsetIso = latestSunset) {
-  latestSunrise = sunriseIso || null;
-  latestSunset = sunsetIso || null;
-  elements.sunrise.textContent = timeFromIso(latestSunrise);
-  elements.sunset.textContent = timeFromIso(latestSunset);
+function sunArcState(now, sunriseIso, sunsetIso, nextSunriseIso) {
+  const dayText = {
+    eyebrow: 'El sol de hoy',
+    title: 'Su camino sobre Tempoal',
+    intro: 'De que sale a que se mete, así va el día.'
+  };
+  const sunrise = localIsoTimestamp(sunriseIso);
+  const sunset = localIsoTimestamp(sunsetIso);
 
-  const sunrise = localIsoTimestamp(latestSunrise);
-  const sunset = localIsoTimestamp(latestSunset);
-  let progress = 0;
-  let markerX = 36;
-  let markerY = 156;
-  let status = 'Estamos esperando la hora del amanecer y el atardecer.';
-
-  if (sunrise !== null && sunset !== null && sunset > sunrise) {
-    const now = tempoalNowTimestamp();
-    if (now < sunrise) {
-      const wait = formatSunDuration(sunrise - now);
-      const verb = sunrise - now < 90 * 60000 ? 'falta' : 'faltan';
-      status = `Todavía no amanece; ${verb} ${wait} para que salga el sol.`;
-    } else if (now >= sunset) {
-      progress = 1;
-      markerX = 284;
-      status = 'Ya se metió el sol por hoy.';
-    } else {
-      progress = Math.min(1, Math.max(0, (now - sunrise) / (sunset - sunrise)));
-      const angle = Math.PI * (1 - progress);
-      markerX = 160 + 124 * Math.cos(angle);
-      markerY = 148 - 124 * Math.sin(angle);
-      const remaining = formatSunDuration(sunset - now);
-      const remainingVerb = sunset - now < 90 * 60000 ? 'falta' : 'faltan';
-      if (progress < 0.12) {
-        status = 'Ya amaneció; el sol apenas va saliendo.';
-      } else if (progress < 0.38) {
-        status = 'El sol va subiendo sobre Tempoal.';
-      } else if (progress <= 0.62) {
-        status = 'El sol va a mitad del camino.';
-      } else if (progress < 0.88) {
-        status = `El sol ya va bajando; ${remainingVerb} ${remaining} para que se meta.`;
-      } else {
-        status = `${remainingVerb === 'falta' ? 'Falta' : 'Faltan'} ${remaining} para que se meta el sol.`;
-      }
-    }
+  if (sunrise === null || sunset === null || sunset <= sunrise) {
+    return {
+      ...dayText,
+      mode: 'day',
+      progress: 0,
+      status: 'Estamos esperando la hora del amanecer y el atardecer.',
+      leftLabel: 'Amanecer',
+      leftTime: timeFromIso(sunriseIso),
+      rightLabel: 'Atardecer',
+      rightTime: timeFromIso(sunsetIso),
+      ariaLabel: 'Arco del sol. Estamos esperando la hora del amanecer y el atardecer.'
+    };
   }
 
-  elements.sunArcProgress.style.strokeDasharray = `${(progress * 100).toFixed(1)} 100`;
+  if (now >= sunrise && now < sunset) {
+    const progress = Math.min(1, Math.max(0, (now - sunrise) / (sunset - sunrise)));
+    const remaining = formatSunDuration(sunset - now);
+    const remainingVerb = sunset - now < 90 * 60000 ? 'falta' : 'faltan';
+    let status;
+    if (progress < 0.12) {
+      status = 'Ya amaneció; el sol apenas va saliendo.';
+    } else if (progress < 0.38) {
+      status = 'El sol va subiendo sobre Tempoal.';
+    } else if (progress <= 0.62) {
+      status = 'El sol va a mitad del camino.';
+    } else if (progress < 0.88) {
+      status = `El sol ya va bajando; ${remainingVerb} ${remaining} para que se meta.`;
+    } else {
+      status = `${remainingVerb === 'falta' ? 'Falta' : 'Faltan'} ${remaining} para que se meta el sol.`;
+    }
+    return {
+      ...dayText,
+      mode: 'day',
+      progress,
+      status,
+      leftLabel: 'Amanecer',
+      leftTime: timeFromIso(sunriseIso),
+      rightLabel: 'Atardecer',
+      rightTime: timeFromIso(sunsetIso),
+      ariaLabel:
+        `Arco del sol en Tempoal. Amanecer ${timeFromIso(sunriseIso)}, ` +
+        `atardecer ${timeFromIso(sunsetIso)}. ${status}`
+    };
+  }
+
+  // Noche: el arco se recorre al contrario, del atardecer al próximo amanecer.
+  // Si falta un extremo real, solo se estima para ubicar la luna; no se muestra
+  // esa hora estimada como si fuera un dato.
+  const estimatedNightMs = 24 * 60 * 60000 - (sunset - sunrise);
+  const nextSunrise = localIsoTimestamp(nextSunriseIso);
+  let nightStart;
+  let nightEnd;
+  let leftTime;
+  let rightTime;
+  let endIsReal;
+
+  if (now >= sunset) {
+    nightStart = sunset;
+    endIsReal = nextSunrise !== null && nextSunrise > sunset;
+    nightEnd = endIsReal ? nextSunrise : sunset + estimatedNightMs;
+    leftTime = timeFromIso(sunsetIso);
+    rightTime = endIsReal ? timeFromIso(nextSunriseIso) : '—';
+  } else {
+    nightEnd = sunrise;
+    nightStart = sunrise - estimatedNightMs;
+    endIsReal = true;
+    leftTime = '—';
+    rightTime = timeFromIso(sunriseIso);
+  }
+
+  const progress = Math.min(1, Math.max(0, (now - nightStart) / (nightEnd - nightStart)));
+  const remaining = formatSunDuration(nightEnd - now);
+  const remainingVerb = nightEnd - now < 90 * 60000 ? 'falta' : 'faltan';
+  let status;
+  if (progress < 0.08) {
+    status = 'Ya se metió el sol; la lunita apenas va saliendo.';
+  } else if (progress < 0.38) {
+    status = 'La lunita va subiendo sobre Tempoal.';
+  } else if (progress <= 0.62) {
+    status = 'La lunita va a mitad de su camino hacia el amanecer.';
+  } else if (progress < 0.88) {
+    status = endIsReal
+      ? `Ya va de bajada, rumbo al amanecer; ${remainingVerb} ${remaining} para que amanezca.`
+      : 'Ya va de bajada, rumbo al amanecer.';
+  } else if (endIsReal) {
+    status = `${remainingVerb === 'falta' ? 'Falta' : 'Faltan'} ${remaining} para que amanezca.`;
+  } else {
+    status = 'La lunita ya va llegando al final de su camino.';
+  }
+
+  const leftAria = leftTime === '—' ? 'hora del atardecer no disponible' : `atardecer ${leftTime}`;
+  const rightAria = rightTime === '—' ? 'hora del amanecer no disponible' : `amanecer ${rightTime}`;
+  return {
+    eyebrow: 'La luna de esta noche',
+    title: 'Su camino hacia el amanecer',
+    intro: 'De que se mete el sol a que vuelve a salir, así va la noche.',
+    mode: 'night',
+    progress,
+    status,
+    leftLabel: 'Atardecer',
+    leftTime,
+    rightLabel: 'Amanecer',
+    rightTime,
+    ariaLabel: `Arco de la luna en Tempoal. ${leftAria}, ${rightAria}. ${status}`
+  };
+}
+
+const SUNRISE_ICON =
+  '<path d="M4 18h16M6 18a6 6 0 0 1 12 0M12 5V2M5.6 8.6 3.8 6.8M18.4 8.6l1.8-1.8" fill="none"></path>';
+const SUNSET_ICON =
+  '<path d="M4 18h16M6 18a6 6 0 0 1 12 0M12 2v3M5.6 6.8l1.8 1.8M18.4 6.8l-1.8 1.8" fill="none"></path>';
+
+function updateSunArc(
+  sunriseIso = latestSunrise,
+  sunsetIso = latestSunset,
+  nextSunriseIso = latestNextSunrise
+) {
+  latestSunrise = sunriseIso || null;
+  latestSunset = sunsetIso || null;
+  latestNextSunrise = nextSunriseIso || null;
+
+  const state = sunArcState(
+    tempoalNowTimestamp(), latestSunrise, latestSunset, latestNextSunrise
+  );
+  const angle = Math.PI * (1 - state.progress);
+  const markerX = 160 + 124 * Math.cos(angle);
+  const markerY = 148 - 124 * Math.sin(angle);
+
+  elements.sunCard.classList.toggle('is-night', state.mode === 'night');
+  elements.sunEyebrow.textContent = state.eyebrow;
+  elements.sunTitle.textContent = state.title;
+  elements.sunIntro.textContent = state.intro;
+  elements.sunLeftLabel.textContent = state.leftLabel;
+  elements.sunLeftTime.textContent = state.leftTime;
+  elements.sunRightLabel.textContent = state.rightLabel;
+  elements.sunRightTime.textContent = state.rightTime;
+  elements.sunLeftIcon.innerHTML = state.mode === 'night' ? SUNSET_ICON : SUNRISE_ICON;
+  elements.sunRightIcon.innerHTML = state.mode === 'night' ? SUNRISE_ICON : SUNSET_ICON;
+  elements.sunArcProgress.style.strokeDasharray = `${(state.progress * 100).toFixed(1)} 100`;
   elements.sunMarker.setAttribute(
     'transform',
     `translate(${markerX.toFixed(1)} ${markerY.toFixed(1)})`
   );
-  elements.sunStatus.textContent = status;
-  elements.sunArc.setAttribute(
-    'aria-label',
-    `Arco del sol en Tempoal. Amanecer ${timeFromIso(latestSunrise)}, ` +
-    `atardecer ${timeFromIso(latestSunset)}. ${status}`
-  );
+  elements.sunStatus.textContent = state.status;
+  elements.sunArc.setAttribute('aria-label', state.ariaLabel);
 }
 
 /* Efectos ambientales breves según el clima actual.
@@ -1287,7 +1395,7 @@ function renderCurrent(data) {
   localSummaryText = currentSummary(current);
   updateSummary();
 
-  updateSunArc(today.sunrise?.[0], today.sunset?.[0]);
+  updateSunArc(today.sunrise?.[0] || null, today.sunset?.[0] || null, today.sunrise?.[1] || null);
   const uv = today.uv_index_max?.[0];
   elements.uvMax.textContent = isFiniteNumber(uv) ? formatNumber(uv, 1) : '—';
   elements.uvNote.textContent = uvDescription(uv);
