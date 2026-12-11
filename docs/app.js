@@ -84,6 +84,7 @@ let generatedShareCard = null;
 let latestSunrise = null;
 let latestSunset = null;
 let latestNextSunrise = null;
+let latestDataDate = null;
 let lastNormalTheme = 'light';
 let brandLogoTapTimes = [];
 let managerNameTapTimes = [];
@@ -683,12 +684,40 @@ function activateTerminalTheme() {
   showThemeToast('MODO TERMINAL // ACCESO CONCEDIDO');
 }
 
+function tempoalTodayDateString() {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: TIME_ZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).format(new Date());
+}
+
+function weatherDataDateString(data) {
+  const dailyDate = typeof data?.daily?.time?.[0] === 'string' ? data.daily.time[0] : '';
+  if (dailyDate) return dailyDate;
+  const currentTime = typeof data?.current?.time === 'string' ? data.current.time : '';
+  return currentTime ? currentTime.slice(0, 10) : '';
+}
+
+function isFreshWeatherData(data) {
+  const date = weatherDataDateString(data);
+  if (!date) return false;
+  const currentDate = typeof data?.current?.time === 'string' ? data.current.time.slice(0, 10) : '';
+  const today = tempoalTodayDateString();
+  if (date !== today) return false;
+  if (currentDate && currentDate !== today) return false;
+  return true;
+}
+
 function readWeatherCache() {
   try {
     const raw = localStorage.getItem(WEATHER_CACHE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (!parsed || !isFiniteNumber(parsed.fetchedAt) || !parsed.data?.current) return null;
+    // Un caché de otro día no se presenta como si fuera de hoy.
+    if (!isFreshWeatherData(parsed.data)) return null;
     return parsed;
   } catch (_) {
     return null;
@@ -758,15 +787,14 @@ function tempoalNowTimestamp() {
 }
 
 function formatSunDuration(milliseconds) {
-  const totalMinutes = Math.max(0, Math.round(milliseconds / 60000));
-  if (totalMinutes < 1) return 'menos de un minuto';
+  const totalMinutes = Math.max(1, Math.round(milliseconds / 60000));
   const hours = Math.floor(totalMinutes / 60);
   const minutes = totalMinutes % 60;
   if (!hours) return `${minutes} min`;
   return minutes ? `${hours} h ${minutes} min` : `${hours} h`;
 }
 
-function sunArcState(now, sunriseIso, sunsetIso, nextSunriseIso) {
+function sunArcState(now, sunriseIso, sunsetIso, nextSunriseIso, dataDateString = null) {
   const dayText = {
     eyebrow: 'El sol de hoy',
     title: 'Su camino sobre Tempoal',
@@ -789,10 +817,26 @@ function sunArcState(now, sunriseIso, sunsetIso, nextSunriseIso) {
     };
   }
 
+  // Si los datos no son de hoy, el arco no puede afirmar nada sobre
+  // “ahora”: no se satura el progreso ni se inventa un tiempo restante.
+  if (dataDateString && dataDateString !== tempoalTodayDateString()) {
+    return {
+      ...dayText,
+      mode: 'day',
+      progress: 0,
+      status: `Estos datos son del ${dataDateString}; estamos actualizando el clima de hoy.`,
+      leftLabel: 'Amanecer',
+      leftTime: timeFromIso(sunriseIso),
+      rightLabel: 'Atardecer',
+      rightTime: timeFromIso(sunsetIso),
+      ariaLabel: `Arco del sol. Datos del ${dataDateString}; estamos actualizando el clima de hoy.`
+    };
+  }
+
   if (now >= sunrise && now < sunset) {
     const progress = Math.min(1, Math.max(0, (now - sunrise) / (sunset - sunrise)));
     const remaining = formatSunDuration(sunset - now);
-    const remainingVerb = sunset - now < 90 * 60000 ? 'falta' : 'faltan';
+    const remainingVerb = Math.round((sunset - now) / 60000) === 1 ? 'falta' : 'faltan';
     let status;
     if (progress < 0.12) {
       status = 'Ya amaneció; el sol apenas va saliendo.';
@@ -845,9 +889,25 @@ function sunArcState(now, sunriseIso, sunsetIso, nextSunriseIso) {
     rightTime = timeFromIso(sunriseIso);
   }
 
+  // Si el amanecer que cierra la noche ya pasó, el dato está viejo:
+  // no se muestra el progreso saturado ni “menos de un minuto”.
+  if (nightEnd <= now) {
+    return {
+      ...dayText,
+      mode: 'day',
+      progress: 0,
+      status: 'Estos datos ya no corresponden a hoy; estamos actualizando el clima.',
+      leftLabel: 'Amanecer',
+      leftTime: timeFromIso(sunriseIso),
+      rightLabel: 'Atardecer',
+      rightTime: timeFromIso(sunsetIso),
+      ariaLabel: 'Arco del sol. Datos desactualizados; estamos actualizando el clima.'
+    };
+  }
+
   const progress = Math.min(1, Math.max(0, (now - nightStart) / (nightEnd - nightStart)));
   const remaining = formatSunDuration(nightEnd - now);
-  const remainingVerb = nightEnd - now < 90 * 60000 ? 'falta' : 'faltan';
+  const remainingVerb = Math.round((nightEnd - now) / 60000) === 1 ? 'falta' : 'faltan';
   let status;
   if (progress < 0.08) {
     status = 'Ya se metió el sol; la lunita apenas va saliendo.';
@@ -890,14 +950,16 @@ const SUNSET_ICON =
 function updateSunArc(
   sunriseIso = latestSunrise,
   sunsetIso = latestSunset,
-  nextSunriseIso = latestNextSunrise
+  nextSunriseIso = latestNextSunrise,
+  dataDateString = latestDataDate
 ) {
   latestSunrise = sunriseIso || null;
   latestSunset = sunsetIso || null;
   latestNextSunrise = nextSunriseIso || null;
+  latestDataDate = dataDateString || null;
 
   const state = sunArcState(
-    tempoalNowTimestamp(), latestSunrise, latestSunset, latestNextSunrise
+    tempoalNowTimestamp(), latestSunrise, latestSunset, latestNextSunrise, latestDataDate
   );
   const angle = Math.PI * (1 - state.progress);
   const markerX = 160 + 124 * Math.cos(angle);
@@ -987,12 +1049,20 @@ function ambientRandom(min, max) {
   return min + Math.random() * (max - min);
 }
 
+function isSunCardVisible() {
+  const rect = elements.sunCard?.getBoundingClientRect();
+  if (!rect) return false;
+  return rect.bottom > 0 && rect.top < window.innerHeight;
+}
+
 function resizeAmbientCanvas() {
   const canvas = elements.weatherEffects;
-  if (!canvas) return false;
+  if (!canvas || !canvas.parentElement) return false;
+  const rect = canvas.parentElement.getBoundingClientRect();
+  if (rect.width < 10 || rect.height < 10) return false;
   const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-  ambientCanvasWidth = window.innerWidth;
-  ambientCanvasHeight = window.innerHeight;
+  ambientCanvasWidth = rect.width;
+  ambientCanvasHeight = rect.height;
   canvas.width = Math.round(ambientCanvasWidth * dpr);
   canvas.height = Math.round(ambientCanvasHeight * dpr);
   const ctx = canvas.getContext('2d');
@@ -1117,7 +1187,7 @@ function updateAmbientEffect(current) {
 
 function startAmbientBurst(isInitial = false) {
   if (isTerminalTheme() || ambientBurstActive || ambientReducedMotion.matches ||
-      document.hidden || !elements.weatherEffects) return false;
+      document.hidden || !elements.weatherEffects || !isSunCardVisible()) return false;
   const type = isInitial && AMBIENT_FORCED_EFFECT
     ? AMBIENT_FORCED_EFFECT
     : ambientEffectForCurrent(ambientCurrent);
@@ -1270,8 +1340,11 @@ window.addEventListener('scroll', () => {
   const velocity = distance / (elapsed / 1000);
   ambientScrollAnchorY = window.scrollY;
   ambientScrollAnchorAt = now;
+  if (isSunCardVisible() && !ambientInitialDone && ambientEffectForCurrent(ambientCurrent)) {
+    scheduleAmbientInitial(300);
+  }
   if (velocity >= 1400 && distance >= 160 && !ambientBurstActive &&
-      Date.now() - ambientLastBurstAt >= 45000) {
+      Date.now() - ambientLastBurstAt >= 45000 && isSunCardVisible()) {
     startAmbientBurst(false);
   }
 }, { passive: true });
@@ -1395,7 +1468,7 @@ function renderCurrent(data) {
   localSummaryText = currentSummary(current);
   updateSummary();
 
-  updateSunArc(today.sunrise?.[0] || null, today.sunset?.[0] || null, today.sunrise?.[1] || null);
+  updateSunArc(today.sunrise?.[0] || null, today.sunset?.[0] || null, today.sunrise?.[1] || null, today.time?.[0] || null);
   const uv = today.uv_index_max?.[0];
   elements.uvMax.textContent = isFiniteNumber(uv) ? formatNumber(uv, 1) : '—';
   elements.uvNote.textContent = uvDescription(uv);
@@ -1550,7 +1623,7 @@ function renderHourly(data) {
 }
 
 function dayLabel(dateString, index) {
-  if (index === 0) return 'Hoy';
+  if (typeof dateString === 'string' && dateString === tempoalTodayDateString()) return 'Hoy';
   const date = new Date(`${dateString}T12:00:00Z`);
   if (Number.isNaN(date.getTime())) return 'Día';
   return new Intl.DateTimeFormat('es-419', {
@@ -1845,7 +1918,7 @@ async function refreshWeather() {
   if (isFetchingWeather) return;
 
   const cacheAge = weatherCache ? Date.now() - weatherCache.fetchedAt : Infinity;
-  if (weatherCache && cacheAge < CACHE_TTL_MS) {
+  if (weatherCache && cacheAge < CACHE_TTL_MS && isFreshWeatherData(weatherCache.data)) {
     renderWeather(weatherCache.data, weatherCache.ensemble || null);
     setStatus('ok', 'Datos del clima listos.', weatherCache);
     showNotice('');
@@ -1867,29 +1940,39 @@ async function refreshWeather() {
     if (!data?.current || !data?.hourly || !data?.daily) {
       throw new Error('Respuesta incompleta de Open-Meteo');
     }
+    if (!isFreshWeatherData(data)) {
+      throw new Error(`Datos desactualizados de Open-Meteo (${weatherDataDateString(data) || 'sin fecha'})`);
+    }
     const cache = { fetchedAt: Date.now(), data, ensemble };
     saveWeatherCache(cache);
     renderWeather(data, ensemble);
     setStatus('ok', 'Datos del clima actualizados.', cache);
     showNotice('');
   } catch (error) {
-    if (weatherCache?.data) {
+    if (weatherCache?.data && isFreshWeatherData(weatherCache.data)) {
       renderWeather(weatherCache.data, weatherCache.ensemble || null);
       setStatus('error', 'No se pudo actualizar automáticamente en este momento.', weatherCache);
       showNotice(
-        `No pudimos consultar Open-Meteo ahora. Se muestra el último dato guardado, consultado el ${formatQueryTime(weatherCache.fetchedAt)}. La web volverá a intentarlo automáticamente.`
+        `No pudimos consultar Open-Meteo ahora. Se muestra el último dato guardado de hoy, consultado el ${formatQueryTime(weatherCache.fetchedAt)}. La web volverá a intentarlo automáticamente.`
       );
     } else {
-      latestWeatherData = null;
-      elements.whatsappCardButton.disabled = true;
-      setStatus('error', 'No se pudieron cargar los datos del clima · reintento automático en unos minutos.', null);
-      showNotice('No pudimos consultar Open-Meteo y todavía no hay datos guardados en este navegador. La web volverá a intentarlo automáticamente.');
-      elements.currentCondition.textContent = 'Datos no disponibles';
+      const staleDate = weatherCache?.data ? weatherDataDateString(weatherCache.data) : '';
+      setStatus('error', 'Datos desactualizados · reintento automático en unos minutos.', null);
+      showNotice(
+        staleDate
+          ? `Los datos guardados son del ${staleDate} y ya no corresponden a hoy, así que no se muestran como actuales. La web volverá a consultar Open-Meteo automáticamente.`
+          : 'No pudimos consultar Open-Meteo y todavía no hay datos de hoy guardados en este navegador. La web volverá a intentarlo automáticamente.'
+      );
+      elements.currentCondition.textContent = 'Datos desactualizados';
       localSummaryText = 'La página seguirá disponible y volverá a consultar el clima automáticamente.';
       updateSummary();
-      elements.todayBlocks.innerHTML = '<p class="empty-state card">No se pudo cargar el pronóstico de hoy.</p>';
-      elements.hourlyChart.innerHTML = '<p class="empty-state">No se pudo cargar la gráfica por hora.</p>';
-      elements.dailyGrid.innerHTML = '<p class="empty-state card">No se pudo cargar el pronóstico de la semana.</p>';
+      elements.todayBlocks.innerHTML = '<p class="empty-state card">Los datos guardados son de otro día. Estamos actualizando el pronóstico de hoy.</p>';
+      elements.hourlyChart.innerHTML = '<p class="empty-state">Los datos guardados son de otro día. Estamos actualizando la gráfica de hoy.</p>';
+      elements.dailyGrid.innerHTML = '<p class="empty-state card">Los datos guardados son de otro día. Estamos actualizando el pronóstico de la semana.</p>';
+      updateSunArc(latestSunrise, latestSunset, latestNextSunrise, staleDate || null);
+      updateAmbientEffect(null);
+      latestWeatherData = null;
+      elements.whatsappCardButton.disabled = true;
     }
   } finally {
     isFetchingWeather = false;
