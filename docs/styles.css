@@ -1362,3 +1362,14 @@ html[data-theme="terminal"] .terminal-status-data { flex: none; }
   }
   .sun-halo, .sun-rays, .moon-halo { animation: none !important; }
 }
+
+.alerta-banner {
+  margin-bottom: 20px; padding: 16px 18px;
+  border: 2px solid var(--red); border-radius: var(--radius-small);
+  background: var(--surface); color: var(--text);
+  box-shadow: var(--shadow-small);
+}
+.alerta-banner h2 { margin: 0 0 8px; font-size: 1.15rem; }
+.alerta-banner p { margin: 6px 0; }
+.alerta-banner .alerta-preparar { font-weight: 600; }
+.alerta-banner .alerta-hora { opacity: .75; font-size: .85rem; }
