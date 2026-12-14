@@ -1,0 +1,32 @@
+{
+ "actualizada": "2026-12-14T10:14:54.888442-06:00",
+ "eventos": [
+  {
+   "id": "lluvia_importante:2026-12-14",
+   "tipo": "lluvia_importante",
+   "fecha": "2026-12-14",
+   "severidad": 2,
+   "titulo": "Lluvia importante hoy en Tempoal",
+   "detalle": "Probabilidad de 100% con unos 8 mm esperados.",
+   "preparar": "Salir con paraguas y tiempo extra."
+  },
+  {
+   "id": "frente_frio:2026-12-15",
+   "tipo": "frente_frio",
+   "fecha": "2026-12-15",
+   "severidad": 2,
+   "titulo": "Frente frío mañana en Tempoal",
+   "detalle": "La temperatura máxima cae de 24° a 18° (mínima 11°), con viento del norte y ráfagas de hasta 17 km/h.",
+   "preparar": "Chamarra gruesa desde temprano y asegurar cosas sueltas."
+  },
+  {
+   "id": "frio:2026-12-15",
+   "tipo": "frio",
+   "fecha": "2026-12-15",
+   "severidad": 1,
+   "titulo": "Frío fuerte mañana en Tempoal",
+   "detalle": "Mínima de 11°, sensación de 11°; máxima de solo 18°.",
+   "preparar": "Chamarra gruesa, sobre todo temprano y en la noche; cuidar a niños y adultos mayores."
+  }
+ ]
+}

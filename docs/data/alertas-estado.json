@@ -1,0 +1,34 @@
+{
+ "avisados": {
+  "lluvia_importante:2026-12-14": 2,
+  "frente_frio:2026-12-15": 2,
+  "frio:2026-12-15": 1
+ },
+ "snapshot": {
+  "2026-12-13": {
+   "tmax": 29.2,
+   "tmin": 17.2,
+   "lluvia_prob": 11,
+   "lluvia_mm": 0.0
+  },
+  "2026-12-14": {
+   "tmax": 23.5,
+   "tmin": 14.2,
+   "lluvia_prob": 100,
+   "lluvia_mm": 8.3
+  },
+  "2026-12-15": {
+   "tmax": 17.6,
+   "tmin": 11.2,
+   "lluvia_prob": 0,
+   "lluvia_mm": 0.0
+  },
+  "2026-12-16": {
+   "tmax": 21.4,
+   "tmin": 10.6,
+   "lluvia_prob": 0,
+   "lluvia_mm": 0.0
+  }
+ },
+ "ultima_revision": "2026-12-14T10:14:54.888442-06:00"
+}
