@@ -48,10 +48,12 @@ class TestVigilancia(unittest.TestCase):
     def setUp(self):
         self.ahora = datetime(2026, 12, 14, 10, 0, tzinfo=TZ)
 
-    def test_detecta_frente_y_frio_de_manana(self):
-        tipos = {e["tipo"] for e in detectar_eventos(datos_base(), self.ahora)}
-        self.assertIn("frente_frio", tipos)
-        self.assertIn("frio", tipos)
+    def test_frente_es_hoy_y_manana_solo_frio(self):
+        eventos = detectar_eventos(datos_base(), self.ahora)
+        frente = [e for e in eventos if e["tipo"] == "frente_frio"]
+        self.assertEqual([e["fecha"] for e in frente], ["2026-12-14"])
+        frio = [e for e in eventos if e["tipo"] == "frio"]
+        self.assertIn("2026-12-15", [e["fecha"] for e in frio])
 
     def test_detecta_lluvia_importante_hoy(self):
         tipos = {e["tipo"] for e in detectar_eventos(datos_base(), self.ahora)}
