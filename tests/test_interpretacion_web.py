@@ -7,7 +7,10 @@ from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-from src.interpretacion_web import guardar_interpretacion_web  # noqa: E402
+from src.interpretacion_web import (  # noqa: E402
+    guardar_interpretacion_web,
+    interpretacion_reciente,
+)
 
 
 class TestInterpretacionWeb(unittest.TestCase):
@@ -28,6 +31,23 @@ class TestInterpretacionWeb(unittest.TestCase):
                                 "interpretacion.json")
             with open(ruta, encoding="utf-8") as archivo:
                 self.assertEqual(json.load(archivo), datos)
+
+    def test_reciente_solo_si_menor_de_2_5_horas(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tz = timezone(timedelta(hours=-6))
+            generado = datetime(2026, 12, 14, 9, 25, tzinfo=tz)
+            guardar_interpretacion_web(
+                "Texto.", base_dir=tmp, ahora=generado)
+            self.assertTrue(interpretacion_reciente(
+                base_dir=tmp,
+                ahora=datetime(2026, 12, 14, 11, 0, tzinfo=tz)))
+            self.assertFalse(interpretacion_reciente(
+                base_dir=tmp,
+                ahora=datetime(2026, 12, 14, 12, 0, tzinfo=tz)))
+
+    def test_sin_archivo_no_es_reciente(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertFalse(interpretacion_reciente(base_dir=tmp))
 
     def test_texto_vacio_no_sobrescribe(self):
         with tempfile.TemporaryDirectory() as tmp:
