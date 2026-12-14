@@ -2830,6 +2830,31 @@ if (weatherCache?.data) {
     setStatus('', 'Mostrando el último dato guardado mientras se actualiza automáticamente.', weatherCache);
   }
 }
+
+async function loadAlert() {
+  const banner = document.getElementById('alerta-banner');
+  if (!banner) return;
+  try {
+    const data = await fetchJsonWithTimeout('data/alerta-actual.json', { cache: 'no-cache' });
+    const eventos = (data && data.eventos) || [];
+    const actualizada = data && data.actualizada ? new Date(data.actualizada) : null;
+    const vigente = actualizada && (Date.now() - actualizada.getTime()) < 6 * 60 * 60 * 1000;
+    if (!eventos.length || !vigente) { banner.hidden = true; return; }
+    const sev = Math.max(...eventos.map((e) => e.severidad || 1));
+    const icono = sev >= 3 ? '🆘' : sev === 2 ? '🚨' : '⚠️';
+    const hora = actualizada.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' });
+    banner.innerHTML = '<h2>' + icono + ' Aviso importante para Tempoal</h2>'
+      + eventos.map((e) =>
+          '<p><strong>' + e.titulo + '.</strong> ' + e.detalle + '</p>'
+          + '<p class="alerta-preparar">👉 ' + e.preparar + '</p>').join('')
+      + '<p class="alerta-hora">Detectado automáticamente a las ' + hora + ' h · Datos de Open-Meteo</p>';
+    banner.hidden = false;
+  } catch (_) {
+    banner.hidden = true;
+  }
+}
+
 refreshWeather();
+loadAlert();
 loadInterpretation();
 loadArchive();
