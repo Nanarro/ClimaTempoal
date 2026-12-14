@@ -2,7 +2,8 @@
  "avisados": {
   "lluvia_importante:2026-12-14": 2,
   "frente_frio:2026-12-15": 2,
-  "frio:2026-12-15": 1
+  "frio:2026-12-15": 1,
+  "frente_frio:2026-12-14": 2
  },
  "snapshot": {
   "2026-12-13": {
@@ -30,5 +31,5 @@
    "lluvia_mm": 0.0
   }
  },
- "ultima_revision": "2026-12-14T10:14:54.888442-06:00"
+ "ultima_revision": "2026-12-14T11:12:27.812116-06:00"
 }
