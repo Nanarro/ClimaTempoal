@@ -14,7 +14,8 @@ from src.interpretacion_web import generar_interpretacion_web
 
 
 if __name__ == "__main__":
-    resultado = generar_interpretacion_web()
+    forzar = "--forzar" in sys.argv
+    resultado = generar_interpretacion_web(forzar=forzar)
     if resultado:
         print("Interpretación Gemini actualizada para la web.")
     else:
