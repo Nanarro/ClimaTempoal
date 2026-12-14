@@ -3,9 +3,12 @@ name: Interpretación web Gemini
 on:
   workflow_dispatch:
   schedule:
-    # Cada 3 horas. GitHub puede retrasar el arranque; la web
-    # conserva el texto anterior si una corrida se retrasa o falla.
-    - cron: '17 */3 * * *'
+    # Intento cada 30 minutos. GitHub retrasa o descarta corridas
+    # programadas (el cron de 3 horas corría cada 14-18 h en
+    # diciembre de 2026); el script solo regenera si el texto
+    # guardado tiene 2.5 horas o más, así el efecto sigue siendo
+    # una interpretación nueva cada ~3 horas sin commits de más.
+    - cron: '7,37 * * * *'
 
 permissions:
   contents: write
@@ -42,7 +45,11 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           PYTHONUNBUFFERED: '1'
         run: |
-          python scripts/generar_interpretacion_web.py
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            python scripts/generar_interpretacion_web.py --forzar
+          else
+            python scripts/generar_interpretacion_web.py
+          fi
 
       - name: 🌐 Publicar interpretación en la web
         run: |
