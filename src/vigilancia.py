@@ -137,7 +137,14 @@ def detectar_eventos(datos, ahora=None, snapshot_previo=None):
         visibilidad_min = _minimo(h["visibility"], idx_madrugada)
         codigos_dia = {h["weather_code"][i] for i in idx_dia}
 
-        if caida >= 5 and (rafagas_norte >= 35 or _es_norte(dir_dom)):
+        # Frente frío = caída CON lluvia o norte fuerte ese día.
+        # La caída seca del día siguiente es el aire frío residual,
+        # no otro frente (corrección de Genaro, 2026-12-14).
+        if caida >= 5 and (
+            rafagas_norte >= 35
+            or (lluvia_prob >= 50 and lluvia_mm >= 3)
+            or (caida >= 8 and _es_norte(dir_dom))
+        ):
             sev = 3 if (caida >= 8 or rafagas_norte >= 60) else 2
             agregar(
                 "frente_frio", fecha, sev,
@@ -306,7 +313,131 @@ def snapshot(datos):
     }
 
 
-def diagnosticar_con_ia(eventos, datos):
+URL_SMN_96H = (
+    "https://smn.conagua.gob.mx/es/pronosticos/pronosticossubmenu/"
+    "pronostico-extendido-a-96-horas"
+)
+
+
+def corroborar_con_smn():
+    """
+    Corrobora con la fuente oficial: el Pronóstico Extendido a 96 h
+    del SMN (CONAGUA). Devuelve dict con número de frente frío vigente,
+    número y fecha del aviso, y si menciona norte/Veracruz/Tamaulipas,
+    o None si no se pudo consultar. Nunca inventa: todo sale del PDF
+    oficial enlazado en la página del SMN.
+    """
+    import io
+    import re
+
+    try:
+        pagina = requests.get(
+            URL_SMN_96H, timeout=20,
+            headers={"User-Agent": "Mozilla/5.0 ClimaTempoal"},
+        )
+        pagina.raise_for_status()
+        enlaces = re.findall(
+            r"https://smn\.conagua\.gob\.mx/tools/DATA/Formularios/"
+            r"[^'\" ]*Pron[^'\" ]*96[^'\" ]*\.pdf",
+            pagina.text,
+        )
+        if not enlaces:
+            # El enlace puede venir con espacios/acentos sin codificar
+            enlaces = re.findall(
+                r"[^'\"]*Pronóstico Extendido a 96 Horas_\d+\.pdf",
+                pagina.text,
+            )
+        if not enlaces:
+            logger.warning("SMN: no se encontró el PDF del aviso")
+            return None
+        url_pdf = enlaces[0]
+        if url_pdf.startswith("/"):
+            url_pdf = "https://smn.conagua.gob.mx" + url_pdf
+        elif not url_pdf.startswith("http"):
+            url_pdf = "https://smn.conagua.gob.mx/" + url_pdf.lstrip("/")
+        pdf = None
+        for _ in range(3):
+            try:
+                pdf = requests.get(
+                    url_pdf, timeout=60,
+                    headers={"User-Agent": "Mozilla/5.0 ClimaTempoal"},
+                )
+                pdf.raise_for_status()
+                break
+            except requests.RequestException:
+                pdf = None
+        if pdf is None:
+            logger.warning("SMN: el PDF oficial no bajó completo")
+            return None
+        from pypdf import PdfReader
+
+        lector = PdfReader(io.BytesIO(pdf.content))
+        texto = "\n".join(
+            (pag.extract_text() or "") for pag in lector.pages[:3]
+        )
+    except Exception as e:
+        logger.warning(f"SMN: no se pudo corroborar: {e}")
+        return None
+
+    texto_norm = texto.replace("ﬁ", "fi").replace("ﬂ", "fl")
+    frentes = re.findall(
+        r"frente fr[ií]o\s*(?:n[uú]m\.?|n[uú]mero)?\s*(\d+)",
+        texto_norm, flags=re.IGNORECASE,
+    )
+    aviso = re.search(r"No\.\s*Aviso:\s*(\d+)", texto_norm)
+    fecha = re.search(
+        r"Ciudad de M[eé]xico a\s*([^\n]+)", texto_norm
+    )
+    norte = re.search(
+        r"[Nn]orte[^.]{0,120}?(\d+)\s*a\s*(\d+)\s*km/h", texto_norm
+    )
+    return {
+        "fuente": "SMN (CONAGUA), Pronóstico Extendido a 96 h",
+        "url": URL_SMN_96H,
+        "numero_aviso": aviso.group(1) if aviso else None,
+        "fecha_aviso": fecha.group(1).strip() if fecha else None,
+        "frente_numero": int(frentes[0]) if frentes else None,
+        "menciona_veracruz": "Veracruz" in texto_norm,
+        "menciona_tamaulipas": "Tamaulipas" in texto_norm,
+        "norte_rachas": (
+            f"{norte.group(1)} a {norte.group(2)} km/h" if norte else None
+        ),
+    }
+
+
+def texto_corroboracion(corroboracion, eventos):
+    """Línea de fuentes para el aviso: confirmado o solo modelo."""
+    hay_frente = any(
+        e["tipo"] in ("frente_frio", "norte", "frio") for e in eventos
+    )
+    if corroboracion and corroboracion.get("frente_numero"):
+        partes = [
+            f"✅ Confirmado por fuente oficial: {corroboracion['fuente']}"
+        ]
+        if corroboracion.get("numero_aviso"):
+            partes.append(f"aviso {corroboracion['numero_aviso']}")
+        partes.append(
+            f"frente frío número {corroboracion['frente_numero']}"
+        )
+        if corroboracion.get("norte_rachas"):
+            partes.append(
+                f"evento de Norte con rachas de "
+                f"{corroboracion['norte_rachas']} en la región"
+            )
+        return ", ".join(partes) + f". {corroboracion['url']}"
+    if hay_frente:
+        return (
+            "⚠️ Esto sale del modelo (Open-Meteo); el SMN todavía no "
+            "confirma un frente frío numerado en su aviso vigente. "
+            f"Fuente oficial: {URL_SMN_96H}"
+        )
+    return (
+        "Fuentes: Open-Meteo (modelo) y aviso vigente del SMN. "
+        f"{URL_SMN_96H}"
+    )
+
+
+def diagnosticar_con_ia(eventos, datos, corroboracion=None):
     """
     Gemini (respaldo Groq) revisa los eventos detectados: confirma si
     son creíbles para Tempoal o probable error del modelo (ej. nieve
@@ -330,12 +461,22 @@ def diagnosticar_con_ia(eventos, datos):
     lista = "\n".join(
         f"- {ev['titulo']}: {ev['detalle']}" for ev in eventos
     )
+    oficial = ""
+    if corroboracion and corroboracion.get("frente_numero"):
+        oficial = (
+            f"\nFuente oficial SMN: confirma el frente frío número "
+            f"{corroboracion['frente_numero']}"
+            + (f", evento de Norte con rachas de "
+               f"{corroboracion['norte_rachas']}"
+               if corroboracion.get("norte_rachas") else "")
+            + ". Úsalo para diagnosticar con más seguridad.\n"
+        )
     prompt = (
         "Eres el meteorólogo de ClimaTempoal, para Tempoal, Veracruz "
         "(clima cálido, a unos 50 m sobre el nivel del mar; la nieve es "
         "prácticamente imposible ahí). Un sistema automático detectó "
         "estos eventos en el pronóstico de Open-Meteo:\n"
-        f"{lista}\n\nDatos por día:\n" + "\n".join(resumen_dias) + "\n\n"
+        f"{lista}\n{oficial}\nDatos por día:\n" + "\n".join(resumen_dias) + "\n\n"
         "Tu tarea: diagnosticar si cada evento es creíble o probable "
         "error del modelo. Los modelos a veces marcan nieve o extremos "
         "que no van a pasar, por ejemplo por aire frío en altura "
@@ -367,7 +508,8 @@ def diagnosticar_con_ia(eventos, datos):
     return None, None
 
 
-def formatear_aviso(eventos, ahora=None, diagnostico=None, nombre_ia=None):
+def formatear_aviso(eventos, ahora=None, diagnostico=None, nombre_ia=None,
+                    corroboracion=None):
     ahora = ahora or datetime.now(TZ)
     sev = max(e["severidad"] for e in eventos)
     icono = {1: "⚠️", 2: "🚨", 3: "🆘"}[sev]
@@ -384,6 +526,7 @@ def formatear_aviso(eventos, ahora=None, diagnostico=None, nombre_ia=None):
     if diagnostico:
         lineas.append(f"🧠 <b>Lectura de la IA ({nombre_ia}):</b> {diagnostico}")
         lineas.append("")
+    lineas.append(texto_corroboracion(corroboracion, eventos))
     lineas.append("Datos de Open-Meteo · https://nanarro.github.io/ClimaTempoal/")
     return "\n".join(lineas).strip()
 
@@ -451,9 +594,14 @@ def revisar_alertas(base_dir=None, ahora=None, enviar=True, datos=None):
         ok = True
         if enviar:
             from .telegram_bot import enviar_mensaje_telegram
-            diagnostico, nombre_ia = diagnosticar_con_ia(a_enviar, datos)
+            corroboracion = corroborar_con_smn()
+            diagnostico, nombre_ia = diagnosticar_con_ia(
+                a_enviar, datos, corroboracion
+            )
             ok = enviar_mensaje_telegram(
-                formatear_aviso(a_enviar, ahora, diagnostico, nombre_ia)
+                formatear_aviso(
+                    a_enviar, ahora, diagnostico, nombre_ia, corroboracion
+                )
             )
         if ok:
             enviados = a_enviar
