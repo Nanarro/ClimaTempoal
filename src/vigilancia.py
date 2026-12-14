@@ -1,0 +1,486 @@
+"""
+Vigilancia autónoma de eventos que necesitan atención en Tempoal.
+
+Corre en GitHub Actions (workflow alertas.yml) sin depender de nadie:
+revisa las próximas 48 horas y, si detecta un evento importante que no
+se ha avisado, manda un aviso urgente a Telegram y deja la alerta
+publicada en docs/data/alerta-actual.json para la página web.
+
+Eventos cubiertos: frente frío / norte, viento fuerte, lluvia fuerte
+o importante (incluida la que amanece), tormenta, granizo, niebla
+densa, frío fuerte, calor extremo, UV extremo y cambios bruscos del
+pronóstico frente a la revisión anterior.
+
+Anti-spam: el estado vive en docs/data/alertas-estado.json (se commitea
+solo cuando cambia). Cada evento se avisa una vez por día y tipo; se
+re-avisa solo si la severidad sube.
+"""
+
+import json
+from datetime import datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import requests
+
+from .utils import logger
+
+LAT = 21.5189
+LON = -98.3867
+TZ = ZoneInfo("America/Mexico_City")
+URL_API = "https://api.open-meteo.com/v1/forecast"
+NOMBRES_SEVERIDAD = {1: "ATENCIÓN", 2: "IMPORTANTE", 3: "SEVERO"}
+
+
+def obtener_datos_alerta(max_reintentos=3, timeout=20):
+    params = {
+        "latitude": LAT,
+        "longitude": LON,
+        "hourly": [
+            "temperature_2m", "apparent_temperature",
+            "precipitation_probability", "precipitation", "weather_code",
+            "wind_speed_10m", "wind_direction_10m", "wind_gusts_10m",
+            "surface_pressure", "visibility", "uv_index",
+        ],
+        "daily": [
+            "weather_code", "temperature_2m_max", "temperature_2m_min",
+            "apparent_temperature_max", "apparent_temperature_min",
+            "uv_index_max", "precipitation_sum",
+            "precipitation_probability_max", "wind_speed_10m_max",
+            "wind_gusts_10m_max", "wind_direction_10m_dominant",
+        ],
+        "timezone": "America/Mexico_City",
+        "past_days": 1,
+        "forecast_days": 3,
+    }
+    for intento in range(1, max_reintentos + 1):
+        try:
+            r = requests.get(URL_API, params=params, timeout=timeout)
+            r.raise_for_status()
+            return r.json()
+        except requests.RequestException as e:
+            logger.warning(f"Alertas: intento {intento} falló: {e}")
+    return None
+
+
+def _es_norte(grados):
+    return grados is not None and (grados >= 315 or grados <= 45)
+
+
+def _horas(datos, desde, hasta):
+    out = []
+    for i, t in enumerate(datos["hourly"]["time"]):
+        dt = datetime.fromisoformat(t).replace(tzinfo=TZ)
+        if desde <= dt < hasta:
+            out.append(i)
+    return out
+
+
+def _maximo(valores, indices):
+    vals = [valores[i] for i in indices if valores[i] is not None]
+    return max(vals) if vals else None
+
+
+def _minimo(valores, indices):
+    vals = [valores[i] for i in indices if valores[i] is not None]
+    return min(vals) if vals else None
+
+
+def _suma(valores, indices):
+    return sum(valores[i] or 0 for i in indices)
+
+
+def detectar_eventos(datos, ahora=None, snapshot_previo=None):
+    ahora = ahora or datetime.now(TZ)
+    h = datos["hourly"]
+    d = datos["daily"]
+    eventos = []
+
+    def agregar(tipo, fecha, severidad, titulo, detalle, preparar):
+        eventos.append({
+            "id": f"{tipo}:{fecha}", "tipo": tipo, "fecha": fecha,
+            "severidad": severidad, "titulo": titulo,
+            "detalle": detalle, "preparar": preparar,
+        })
+
+    for idx in (1, 2):
+        if idx >= len(d["time"]):
+            continue
+        fecha = d["time"][idx]
+        dia = datetime.fromisoformat(fecha).replace(tzinfo=TZ)
+        if dia + timedelta(days=1) <= ahora:
+            continue
+        etiqueta = "hoy" if idx == 1 else "mañana"
+        tmax = d["temperature_2m_max"][idx]
+        tmin = d["temperature_2m_min"][idx]
+        sens_max = d["apparent_temperature_max"][idx]
+        sens_min = d["apparent_temperature_min"][idx]
+        lluvia_mm = d["precipitation_sum"][idx] or 0
+        lluvia_prob = d["precipitation_probability_max"][idx] or 0
+        rafagas = d["wind_gusts_10m_max"][idx] or 0
+        viento = d["wind_speed_10m_max"][idx] or 0
+        dir_dom = d["wind_direction_10m_dominant"][idx]
+        codigo = d["weather_code"][idx]
+        uv = d["uv_index_max"][idx] or 0
+        tmax_prev = d["temperature_2m_max"][idx - 1]
+        caida = (tmax_prev - tmax) if tmax_prev is not None and tmax is not None else 0
+
+        idx_dia = _horas(datos, dia, dia + timedelta(days=1))
+        idx_madrugada = _horas(datos, dia, dia + timedelta(hours=10))
+        lluvia_manana_mm = _suma(h["precipitation"], idx_madrugada)
+        prob_manana = _maximo(h["precipitation_probability"], idx_madrugada) or 0
+        rafagas_norte = _maximo(
+            h["wind_gusts_10m"],
+            [i for i in idx_dia if _es_norte(h["wind_direction_10m"][i])],
+        ) or 0
+        lluvia_hora_max = _maximo(h["precipitation"], idx_dia) or 0
+        visibilidad_min = _minimo(h["visibility"], idx_madrugada)
+        codigos_dia = {h["weather_code"][i] for i in idx_dia}
+
+        if caida >= 5 and (rafagas_norte >= 35 or _es_norte(dir_dom)):
+            sev = 3 if (caida >= 8 or rafagas_norte >= 60) else 2
+            agregar(
+                "frente_frio", fecha, sev,
+                f"Frente frío {etiqueta} en Tempoal",
+                f"La temperatura máxima cae de {tmax_prev:.0f}° a {tmax:.0f}° "
+                f"(mínima {tmin:.0f}°), con viento del norte y ráfagas de "
+                f"hasta {max(rafagas_norte, rafagas):.0f} km/h.",
+                "Chamarra gruesa desde temprano y asegurar cosas sueltas.",
+            )
+        elif rafagas_norte >= 45:
+            agregar(
+                "norte", fecha, 3 if rafagas_norte >= 65 else 2,
+                f"Norte fuerte {etiqueta} en Tempoal",
+                f"Ráfagas del norte de hasta {rafagas_norte:.0f} km/h.",
+                "Asegurar láminas y objetos sueltos; cuidado al manejar.",
+            )
+
+        if rafagas >= 55 or viento >= 38:
+            agregar(
+                "viento_fuerte", fecha, 3 if rafagas >= 75 else 2,
+                f"Viento muy fuerte {etiqueta} en Tempoal",
+                f"Viento sostenido de hasta {viento:.0f} km/h con ráfagas "
+                f"de {rafagas:.0f} km/h.",
+                "Asegurar objetos sueltos y alejarse de árboles y anuncios.",
+            )
+
+        if codigos_dia & {96, 99}:
+            agregar(
+                "granizo", fecha, 3,
+                f"Tormenta con posible granizo {etiqueta} en Tempoal",
+                "El pronóstico marca tormenta con granizo.",
+                "Resguardar vehículos y no salir durante la tormenta.",
+            )
+        elif codigo in (95, 96, 99) or 95 in codigos_dia:
+            agregar(
+                "tormenta", fecha, 2,
+                f"Tormenta eléctrica {etiqueta} en Tempoal",
+                f"Tormenta con probabilidad de lluvia de {lluvia_prob:.0f}% "
+                f"y unos {lluvia_mm:.0f} mm esperados.",
+                "Evitar estar a la intemperie cuando truene; desconectar "
+                "aparatos sensibles.",
+            )
+
+        if lluvia_mm >= 25 or lluvia_hora_max >= 10:
+            agregar(
+                "lluvia_fuerte", fecha, 3,
+                f"Lluvia fuerte {etiqueta} en Tempoal",
+                f"Se esperan unos {lluvia_mm:.0f} mm en el día, con ratos "
+                f"de hasta {lluvia_hora_max:.0f} mm por hora.",
+                "Paraguas e impermeable; cuidado con encharcamientos y "
+                "calles que se inundan.",
+            )
+        elif lluvia_mm >= 8 and lluvia_prob >= 80 or lluvia_mm >= 10 and lluvia_prob >= 70:
+            agregar(
+                "lluvia_importante", fecha, 2,
+                f"Lluvia importante {etiqueta} en Tempoal",
+                f"Probabilidad de {lluvia_prob:.0f}% con unos "
+                f"{lluvia_mm:.0f} mm esperados.",
+                "Salir con paraguas y tiempo extra.",
+            )
+        elif idx == 2 and prob_manana >= 70 and lluvia_manana_mm >= 3:
+            agregar(
+                "lluvia_amanece", fecha, 1,
+                "Mañana amanece lloviendo en Tempoal",
+                f"En la madrugada y mañana la probabilidad de lluvia es "
+                f"de {prob_manana:.0f}% (unos {lluvia_manana_mm:.0f} mm "
+                f"antes de las 10 a.m.).",
+                "Dejar el paraguas listo desde esta noche.",
+            )
+
+        if codigos_dia & {71, 73, 75, 77, 85, 86}:
+            agregar(
+                "nieve_sospechosa", fecha, 1,
+                f"El modelo marca nieve {etiqueta} en Tempoal (sospechoso)",
+                "Con un frente frío el modelo a veces marca nieve por el "
+                "aire frío en altura, aunque en el suelo no llegue a nevar. "
+                f"La mínima esperada es de {tmin:.0f}°.",
+                "No alarmarse todavía: revisar la lectura de la IA en este "
+                "aviso y abrigarse por el frío, que ese sí es seguro.",
+            )
+
+        if (codigos_dia & {45, 48}) and (
+            visibilidad_min is None or visibilidad_min < 1000
+        ):
+            agregar(
+                "niebla", fecha, 1,
+                f"Niebla densa {etiqueta} temprano en Tempoal",
+                "Visibilidad muy baja en la madrugada y primeras horas.",
+                "Manejar despacio y con luces encendidas.",
+            )
+
+        if tmin is not None and (tmin <= 12 or (sens_min is not None and sens_min <= 10)):
+            sev = 2 if (tmin <= 8 or (sens_min is not None and sens_min <= 6)) else 1
+            agregar(
+                "frio", fecha, sev,
+                f"Frío fuerte {etiqueta} en Tempoal",
+                f"Mínima de {tmin:.0f}°"
+                + (f", sensación de {sens_min:.0f}°" if sens_min is not None else "")
+                + f"; máxima de solo {tmax:.0f}°.",
+                "Chamarra gruesa, sobre todo temprano y en la noche; "
+                "cuidar a niños y adultos mayores.",
+            )
+
+        if (tmax is not None and tmax >= 38) or (sens_max is not None and sens_max >= 42):
+            agregar(
+                "calor_extremo", fecha, 2,
+                f"Calor extremo {etiqueta} en Tempoal",
+                f"Máxima de {tmax:.0f}°"
+                + (f", sensación de {sens_max:.0f}°" if sens_max is not None else "")
+                + ".",
+                "Agua a la mano, sombra y evitar esfuerzo al mediodía.",
+            )
+        elif uv >= 11:
+            agregar(
+                "uv_extremo", fecha, 1,
+                f"Sol muy fuerte {etiqueta} en Tempoal",
+                f"Índice UV máximo de {uv:.0f} (extremo).",
+                "Protector solar, gorra y sombra entre 11 a.m. y 4 p.m.",
+            )
+
+    if snapshot_previo and len(d["time"]) > 2:
+        fecha_manana = d["time"][2]
+        prev = snapshot_previo.get(fecha_manana)
+        if prev:
+            prob_antes = prev.get("lluvia_prob") or 0
+            prob_ahora = d["precipitation_probability_max"][2] or 0
+            tmax_antes = prev.get("tmax")
+            tmax_ahora = d["temperature_2m_max"][2]
+            if prob_antes < 30 and prob_ahora >= 70:
+                agregar(
+                    "cambio_brusco_lluvia", fecha_manana, 2,
+                    "El pronóstico cambió: mañana ahora sí llueve",
+                    f"Ayer la probabilidad de lluvia para mañana era de "
+                    f"{prob_antes:.0f}% y ahora subió a {prob_ahora:.0f}%.",
+                    "Paraguas listo desde esta noche.",
+                )
+            if (
+                tmax_antes is not None and tmax_ahora is not None
+                and tmax_antes - tmax_ahora >= 6
+            ):
+                agregar(
+                    "cambio_brusco_frio", fecha_manana, 2,
+                    "El pronóstico cambió: mañana mucho más frío",
+                    f"Ayer se esperaba máxima de {tmax_antes:.0f}° para "
+                    f"mañana y ahora bajó a {tmax_ahora:.0f}°.",
+                    "Chamarra lista desde esta noche.",
+                )
+
+    por_id = {}
+    for ev in eventos:
+        if ev["id"] not in por_id or ev["severidad"] > por_id[ev["id"]]["severidad"]:
+            por_id[ev["id"]] = ev
+    return sorted(por_id.values(), key=lambda e: (-e["severidad"], e["fecha"]))
+
+
+def snapshot(datos):
+    d = datos["daily"]
+    return {
+        d["time"][i]: {
+            "tmax": d["temperature_2m_max"][i],
+            "tmin": d["temperature_2m_min"][i],
+            "lluvia_prob": d["precipitation_probability_max"][i],
+            "lluvia_mm": d["precipitation_sum"][i],
+        }
+        for i in range(len(d["time"]))
+    }
+
+
+def diagnosticar_con_ia(eventos, datos):
+    """
+    Gemini (respaldo Groq) revisa los eventos detectados: confirma si
+    son creíbles para Tempoal o probable error del modelo (ej. nieve
+    marcada por aire frío en altura con un frente frío), y lo explica
+    en palabras simples. Devuelve (texto, nombre_ia) o (None, None).
+    Nunca bloquea el aviso: si la IA falla, el aviso sale sin ella.
+    """
+    import os
+
+    d = datos["daily"]
+    resumen_dias = []
+    for i in range(1, min(3, len(d["time"]))):
+        resumen_dias.append(
+            f"{d['time'][i]}: máxima {d['temperature_2m_max'][i]:.0f}°, "
+            f"mínima {d['temperature_2m_min'][i]:.0f}°, "
+            f"lluvia {d['precipitation_sum'][i] or 0:.0f} mm "
+            f"({d['precipitation_probability_max'][i] or 0:.0f}%), "
+            f"ráfagas {d['wind_gusts_10m_max'][i] or 0:.0f} km/h, "
+            f"código de clima {d['weather_code'][i]}"
+        )
+    lista = "\n".join(
+        f"- {ev['titulo']}: {ev['detalle']}" for ev in eventos
+    )
+    prompt = (
+        "Eres el meteorólogo de ClimaTempoal, para Tempoal, Veracruz "
+        "(clima cálido, a unos 50 m sobre el nivel del mar; la nieve es "
+        "prácticamente imposible ahí). Un sistema automático detectó "
+        "estos eventos en el pronóstico de Open-Meteo:\n"
+        f"{lista}\n\nDatos por día:\n" + "\n".join(resumen_dias) + "\n\n"
+        "Tu tarea: diagnosticar si cada evento es creíble o probable "
+        "error del modelo. Los modelos a veces marcan nieve o extremos "
+        "que no van a pasar, por ejemplo por aire frío en altura "
+        "durante un frente frío aunque en el suelo haga más calor. "
+        "Explica en palabras simples, para gente común, qué es lo que "
+        "realmente va a pasar y qué parte es exageración del modelo. "
+        "No inventes datos que no estén arriba. Máximo 5 renglones "
+        "cortos, sin tecnicismos sin explicar, sin saludos."
+    )
+
+    from .narrador import llamar_gemini, llamar_groq
+
+    llave_gemini = os.environ.get("GEMINI_API_KEY")
+    if llave_gemini:
+        try:
+            texto = llamar_gemini(prompt, llave_gemini)
+            if texto and texto.strip():
+                return texto.strip()[:900], "Gemini"
+        except Exception as e:
+            logger.warning(f"Alertas: Gemini no pudo diagnosticar: {e}")
+    llave_groq = os.environ.get("GROQ_API_KEY")
+    if llave_groq:
+        try:
+            texto = llamar_groq(prompt, llave_groq)
+            if texto and texto.strip():
+                return texto.strip()[:900], "Groq"
+        except Exception as e:
+            logger.warning(f"Alertas: Groq no pudo diagnosticar: {e}")
+    return None, None
+
+
+def formatear_aviso(eventos, ahora=None, diagnostico=None, nombre_ia=None):
+    ahora = ahora or datetime.now(TZ)
+    sev = max(e["severidad"] for e in eventos)
+    icono = {1: "⚠️", 2: "🚨", 3: "🆘"}[sev]
+    lineas = [
+        f"{icono} <b>AVISO {NOMBRES_SEVERIDAD[sev]} — CLIMATEMPOAL</b>",
+        f"Detectado el {ahora.strftime('%d/%m/%Y a las %H:%M')} h, "
+        "con tiempo para prepararse.",
+        "",
+    ]
+    for ev in eventos:
+        lineas.append(f"<b>{ev['titulo']}.</b> {ev['detalle']}")
+        lineas.append(f"👉 {ev['preparar']}")
+        lineas.append("")
+    if diagnostico:
+        lineas.append(f"🧠 <b>Lectura de la IA ({nombre_ia}):</b> {diagnostico}")
+        lineas.append("")
+    lineas.append("Datos de Open-Meteo · https://nanarro.github.io/ClimaTempoal/")
+    return "\n".join(lineas).strip()
+
+
+def _base(base_dir=None):
+    return Path(base_dir) if base_dir else Path(__file__).resolve().parent.parent
+
+
+def cargar_estado(base_dir=None):
+    ruta = _base(base_dir) / "docs" / "data" / "alertas-estado.json"
+    if ruta.exists():
+        try:
+            return json.loads(ruta.read_text(encoding="utf-8"))
+        except (ValueError, OSError):
+            pass
+    return {"avisados": {}, "snapshot": {}, "ultima_revision": None}
+
+
+def guardar_estado(estado, base_dir=None):
+    ruta = _base(base_dir) / "docs" / "data" / "alertas-estado.json"
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    ruta.write_text(json.dumps(estado, ensure_ascii=False, indent=1),
+                    encoding="utf-8")
+
+
+def publicar_alerta_actual(eventos, ahora, base_dir=None):
+    ruta = _base(base_dir) / "docs" / "data" / "alerta-actual.json"
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    ruta.write_text(
+        json.dumps({"actualizada": ahora.isoformat(), "eventos": eventos},
+                   ensure_ascii=False, indent=1),
+        encoding="utf-8",
+    )
+
+
+def revisar_alertas(base_dir=None, ahora=None, enviar=True, datos=None):
+    ahora = ahora or datetime.now(TZ)
+    datos = datos or obtener_datos_alerta()
+    if not datos:
+        logger.error("Alertas: sin datos de Open-Meteo")
+        return []
+
+    estado = cargar_estado(base_dir)
+    eventos = detectar_eventos(
+        datos, ahora=ahora, snapshot_previo=estado.get("snapshot")
+    )
+    avisados = dict(estado.get("avisados", {}))
+    nuevos = [
+        ev for ev in eventos
+        if avisados.get(ev["id"]) is None
+        or ev["severidad"] > avisados[ev["id"]]
+    ]
+
+    madrugada = ahora.hour >= 23 or ahora.hour < 5 or (
+        ahora.hour == 5 and ahora.minute < 30
+    )
+    hoy = ahora.date().isoformat()
+    a_enviar = [
+        ev for ev in nuevos
+        if not madrugada or ev["severidad"] >= 3 or ev["fecha"] == hoy
+    ]
+
+    enviados = []
+    if a_enviar:
+        ok = True
+        if enviar:
+            from .telegram_bot import enviar_mensaje_telegram
+            diagnostico, nombre_ia = diagnosticar_con_ia(a_enviar, datos)
+            ok = enviar_mensaje_telegram(
+                formatear_aviso(a_enviar, ahora, diagnostico, nombre_ia)
+            )
+        if ok:
+            enviados = a_enviar
+            for ev in a_enviar:
+                avisados[ev["id"]] = ev["severidad"]
+        else:
+            logger.error("Alertas: Telegram no aceptó el aviso")
+
+    limite = (ahora.date() - timedelta(days=2)).isoformat()
+    avisados = {
+        k: v for k, v in avisados.items() if k.rsplit(":", 1)[-1] >= limite
+    }
+    estado_nuevo = {
+        "avisados": avisados,
+        "snapshot": snapshot(datos),
+        "ultima_revision": ahora.isoformat(),
+    }
+    # Solo se guarda (y commitea) si cambió algo de fondo, no por la hora
+    if (
+        estado_nuevo["avisados"] != estado.get("avisados")
+        or estado_nuevo["snapshot"] != estado.get("snapshot")
+    ):
+        guardar_estado(estado_nuevo, base_dir)
+    publicar_alerta_actual(eventos, ahora, base_dir)
+
+    logger.info(
+        f"Alertas: {len(eventos)} evento(s) detectado(s), "
+        f"{len(enviados)} avisado(s)"
+    )
+    return enviados
