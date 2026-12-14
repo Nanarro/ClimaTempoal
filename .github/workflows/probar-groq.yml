@@ -8,20 +8,30 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Llamar a Groq con el secreto del repo
+      - name: Descargar código
+        uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+      - name: Instalar dependencias
+        run: pip install -r requirements.txt
+      - name: Groq interpreta el clima de hoy
         env:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
         run: |
-          if [ -z "$GROQ_API_KEY" ]; then
-            echo "FALTA el secreto GROQ_API_KEY"
-            exit 1
-          fi
-          respuesta=$(curl -s -w "\n%{http_code}" https://api.groq.com/openai/v1/chat/completions \
-            -H "Authorization: Bearer $GROQ_API_KEY" \
-            -H "Content-Type: application/json" \
-            -d '{"model":"openai/gpt-oss-120b","messages":[{"role":"user","content":"Responde solo: Groq funciona"}],"max_tokens":50}')
-          codigo=$(echo "$respuesta" | tail -n1)
-          cuerpo=$(echo "$respuesta" | head -n -1)
-          echo "HTTP $codigo"
-          echo "$cuerpo" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['choices'][0]['message']['content'])" || echo "$cuerpo"
-          test "$codigo" = "200"
+          python - <<'PY'
+          import os
+          from src.clima import obtener_datos_climaticos, obtener_datos_ensemble
+          from src.narrador import construir_prompt_dia, llamar_groq
+          datos = obtener_datos_climaticos(max_reintentos=3)
+          ensemble = obtener_datos_ensemble()
+          prompt = construir_prompt_dia(datos, ensemble=ensemble)
+          texto = llamar_groq(prompt, os.environ["GROQ_API_KEY"])
+          print("=== INTERPRETACION GROQ ===")
+          print(texto)
+          print("=== FIN ===")
+          PY
