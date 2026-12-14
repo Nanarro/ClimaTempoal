@@ -1,0 +1,27 @@
+name: Probar respaldo Groq
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Llamar a Groq con el secreto del repo
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+        run: |
+          if [ -z "$GROQ_API_KEY" ]; then
+            echo "FALTA el secreto GROQ_API_KEY"
+            exit 1
+          fi
+          respuesta=$(curl -s -w "\n%{http_code}" https://api.groq.com/openai/v1/chat/completions \
+            -H "Authorization: Bearer $GROQ_API_KEY" \
+            -H "Content-Type: application/json" \
+            -d '{"model":"openai/gpt-oss-120b","messages":[{"role":"user","content":"Responde solo: Groq funciona"}],"max_tokens":50}')
+          codigo=$(echo "$respuesta" | tail -n1)
+          cuerpo=$(echo "$respuesta" | head -n -1)
+          echo "HTTP $codigo"
+          echo "$cuerpo" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['choices'][0]['message']['content'])" || echo "$cuerpo"
+          test "$codigo" = "200"
