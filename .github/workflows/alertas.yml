@@ -1,0 +1,59 @@
+name: Alertas de eventos importantes
+
+# Vigilancia autónoma: revisa cada hora las próximas 48 h y avisa por
+# Telegram si viene un evento importante (frente frío, norte, lluvia
+# fuerte, tormenta, niebla, frío, calor extremo, cambio brusco).
+# GitHub a veces retrasa o salta corridas programadas; por eso el
+# intento es cada hora y el anti-spam vive en docs/data/alertas-estado.json.
+
+on:
+  schedule:
+    - cron: '12 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: alertas-climatempoal
+  cancel-in-progress: false
+
+jobs:
+  revisar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Descargar código
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Instalar dependencias
+        run: pip install -r requirements.txt
+
+      - name: Revisar eventos y avisar si hace falta
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+        run: python scripts/revisar_alertas.py
+
+      - name: Guardar estado de alertas si cambió
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/data/alertas-estado.json docs/data/alerta-actual.json
+          if git diff --cached --quiet; then
+            echo "Sin cambios de estado."
+          else
+            git commit -m "Estado de alertas actualizado"
+            git push
+          fi
