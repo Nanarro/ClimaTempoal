@@ -691,14 +691,12 @@ def construir_prompt_dia(datos, ensemble=None, corroboracion=None):
 
     if corroboracion and corroboracion.get('frente_numero'):
         lineas.append(
-            "- Fuente oficial SMN (CONAGUA): confirma el frente frío "
-            f"número {corroboracion['frente_numero']}"
-            + (f", evento de Norte con rachas de "
-               f"{corroboracion['norte_rachas']} en la región"
-               if corroboracion.get('norte_rachas') else "")
-            + ". Puedes mencionarlo como frente frío número "
-            f"{corroboracion['frente_numero']} porque está confirmado "
-            "oficialmente.")
+            "- Fuente oficial SMN (CONAGUA): el frente frío número "
+            f"{corroboracion['frente_numero']} está confirmado en la "
+            "región. Puedes mencionarlo por su número. OJO: el viento "
+            "que describas es SOLO el de Tempoal según los datos de "
+            "arriba; si en Tempoal está tranquilo, di tranquilo aunque "
+            "en la costa haya norte fuerte.")
     lineas.append("")
     lineas.append(
         "Eres el meteorólogo de Protección Civil de Tempoal. Escribe "
