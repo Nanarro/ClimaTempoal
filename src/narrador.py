@@ -690,13 +690,27 @@ def construir_prompt_dia(datos, ensemble=None, corroboracion=None):
         lineas.append(f"- Confianza del pronóstico: {confianza}.")
 
     if corroboracion and corroboracion.get('frente_numero'):
-        lineas.append(
-            "- Fuente oficial SMN (CONAGUA): el frente frío número "
-            f"{corroboracion['frente_numero']} está confirmado en la "
-            "región. Puedes mencionarlo por su número. OJO: el viento "
-            "que describas es SOLO el de Tempoal según los datos de "
-            "arriba; si en Tempoal está tranquilo, di tranquilo aunque "
-            "en la costa haya norte fuerte.")
+        rafaga_max = max(rafagas_24) if rafagas_24 else 0
+        prob_max = max(probs_24) if probs_24 else 0
+        if rafaga_max < 35 and prob_max < 50:
+            # Sin lluvia ni norte hoy: el frente YA PASÓ, lo de hoy
+            # es el aire frío que dejó (corrección de Genaro).
+            lineas.append(
+                "- Fuente oficial SMN (CONAGUA): el frente frío número "
+                f"{corroboracion['frente_numero']} YA PASÓ por Tempoal. "
+                "Lo de hoy es el aire frío que dejó, NO el frente "
+                "entrando: dilo así, por ejemplo 'el aire frío que "
+                "dejó el frente frío número "
+                f"{corroboracion['frente_numero']}'. Nunca digas que "
+                "el frente está aquí o que va a traer viento hoy.")
+        else:
+            lineas.append(
+                "- Fuente oficial SMN (CONAGUA): el frente frío número "
+                f"{corroboracion['frente_numero']} está confirmado y "
+                "hoy se siente su entrada en Tempoal. Puedes "
+                "mencionarlo por su número. OJO: el viento que "
+                "describas es SOLO el de Tempoal según los datos de "
+                "arriba.")
     lineas.append("")
     lineas.append(
         "Eres el meteorólogo de Protección Civil de Tempoal. Escribe "
