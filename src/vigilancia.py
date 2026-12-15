@@ -17,6 +17,7 @@ re-avisa solo si la severidad sube.
 """
 
 import json
+import re
 from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -406,35 +407,26 @@ def corroborar_con_smn():
 
 
 def texto_corroboracion(corroboracion, eventos):
-    """Línea de fuentes para el aviso: confirmado o solo modelo."""
-    hay_frente = any(
-        e["tipo"] in ("frente_frio", "norte", "frio") for e in eventos
-    )
+    """Línea corta de fuentes para el público, sin URLs largas."""
     if corroboracion and corroboracion.get("frente_numero"):
-        partes = [
-            f"✅ Confirmado por fuente oficial: {corroboracion['fuente']}"
-        ]
-        if corroboracion.get("numero_aviso"):
-            partes.append(f"aviso {corroboracion['numero_aviso']}")
-        partes.append(
-            f"frente frío número {corroboracion['frente_numero']}"
-        )
-        if corroboracion.get("norte_rachas"):
-            partes.append(
-                f"evento de Norte con rachas de "
-                f"{corroboracion['norte_rachas']} en la región"
-            )
-        return ", ".join(partes) + f". {corroboracion['url']}"
-    if hay_frente:
+        aviso = corroboracion.get("numero_aviso")
         return (
-            "⚠️ Esto sale del modelo (Open-Meteo); el SMN todavía no "
-            "confirma un frente frío numerado en su aviso vigente. "
-            f"Fuente oficial: {URL_SMN_96H}"
+            "Fuente oficial: SMN (CONAGUA)"
+            + (f", aviso {aviso}" if aviso else "")
+            + f", frente frío número {corroboracion['frente_numero']}. "
+            "Datos de Open-Meteo."
         )
-    return (
-        "Fuentes: Open-Meteo (modelo) y aviso vigente del SMN. "
-        f"{URL_SMN_96H}"
-    )
+    return "Datos de Open-Meteo, corroborados con el aviso del SMN."
+
+
+def _texto_publico_valido(texto):
+    """Sin tecnicismos: nada de km/h, hPa, mm ni porcentajes."""
+    if not texto or len(texto.strip()) < 20:
+        return False
+    t = texto.lower()
+    return not re.search(
+        r"km/h|hpa|\bmm\b|\d+\s*%|presión atmosférica|"
+        r"modelo exagera|sensación térmica|ráfagas de \d", t)
 
 
 def diagnosticar_con_ia(eventos, datos, corroboracion=None):
@@ -462,14 +454,16 @@ def diagnosticar_con_ia(eventos, datos, corroboracion=None):
         f"- {ev['titulo']}: {ev['detalle']}" for ev in eventos
     )
     oficial = ""
+    hay_frente_hoy = any(e["tipo"] == "frente_frio" for e in eventos)
     if corroboracion and corroboracion.get("frente_numero"):
         oficial = (
-            f"\nFuente oficial SMN: confirma el frente frío número "
-            f"{corroboracion['frente_numero']}"
-            + (f", evento de Norte con rachas de "
-               f"{corroboracion['norte_rachas']}"
-               if corroboracion.get("norte_rachas") else "")
-            + ". Úsalo para diagnosticar con más seguridad.\n"
+            f"\nFuente oficial SMN: el frente frío número "
+            f"{corroboracion['frente_numero']} está confirmado en la "
+            "región. "
+            + ("El frente entra hoy.\n" if hay_frente_hoy else
+               "OJO: el frente YA PASÓ; lo de mañana es el aire frío "
+               "que dejó, no otro frente ni un norte nuevo. No digas "
+               "que el frente traerá viento mañana.\n")
         )
     prompt = (
         "Eres el meteorólogo de ClimaTempoal, para Tempoal, Veracruz "
@@ -477,14 +471,17 @@ def diagnosticar_con_ia(eventos, datos, corroboracion=None):
         "prácticamente imposible ahí). Un sistema automático detectó "
         "estos eventos en el pronóstico de Open-Meteo:\n"
         f"{lista}\n{oficial}\nDatos por día:\n" + "\n".join(resumen_dias) + "\n\n"
-        "Tu tarea: diagnosticar si cada evento es creíble o probable "
-        "error del modelo. Los modelos a veces marcan nieve o extremos "
-        "que no van a pasar, por ejemplo por aire frío en altura "
-        "durante un frente frío aunque en el suelo haga más calor. "
-        "Explica en palabras simples, para gente común, qué es lo que "
-        "realmente va a pasar y qué parte es exageración del modelo. "
-        "No inventes datos que no estén arriba. Máximo 5 renglones "
-        "cortos, sin tecnicismos sin explicar, sin saludos."
+        "Tu tarea: escribir UN solo párrafo legible para la gente "
+        "común de Tempoal, como MeteoAlert. Primero diagnostica en "
+        "silencio si es creíble o error del modelo (ej. nieve marcada "
+        "por aire frío en altura: en Tempoal no nieva, dilo simple). "
+        "PROHIBIDO: km/h, hPa, mm, porcentajes, 'sensación térmica', "
+        "'el modelo exagera', mencionar IA o modelos. El viento se "
+        "dice en palabras: tranquilo, fuerte o muy fuerte, y qué "
+        "hacer. Di qué se va a sentir, cuándo y qué ponerse o "
+        "asegurar. No repitas los números que ya van en el aviso. "
+        "Máximo 4 renglones cortos, sin saludos, sin plantilla fija: "
+        "varía la forma de decirlo."
     )
 
     from .narrador import llamar_gemini, llamar_groq
@@ -493,16 +490,19 @@ def diagnosticar_con_ia(eventos, datos, corroboracion=None):
     if llave_gemini:
         try:
             texto = llamar_gemini(prompt, llave_gemini)
-            if texto and texto.strip():
-                return texto.strip()[:900], "Gemini"
+            if texto and _texto_publico_valido(texto):
+                return texto.strip()[:700], "Gemini"
+            if texto:
+                logger.warning("Alertas: diagnóstico con tecnicismos, "
+                               "reintenta Groq")
         except Exception as e:
             logger.warning(f"Alertas: Gemini no pudo diagnosticar: {e}")
     llave_groq = os.environ.get("GROQ_API_KEY")
     if llave_groq:
         try:
             texto = llamar_groq(prompt, llave_groq)
-            if texto and texto.strip():
-                return texto.strip()[:900], "Groq"
+            if texto and _texto_publico_valido(texto):
+                return texto.strip()[:700], "Groq"
         except Exception as e:
             logger.warning(f"Alertas: Groq no pudo diagnosticar: {e}")
     return None, None
@@ -510,24 +510,18 @@ def diagnosticar_con_ia(eventos, datos, corroboracion=None):
 
 def formatear_aviso(eventos, ahora=None, diagnostico=None, nombre_ia=None,
                     corroboracion=None):
-    ahora = ahora or datetime.now(TZ)
+    """Un solo bloque legible para la gente, sin tecnicismos."""
     sev = max(e["severidad"] for e in eventos)
     icono = {1: "⚠️", 2: "🚨", 3: "🆘"}[sev]
-    lineas = [
-        f"{icono} <b>AVISO {NOMBRES_SEVERIDAD[sev]} — CLIMATEMPOAL</b>",
-        f"Detectado el {ahora.strftime('%d/%m/%Y a las %H:%M')} h, "
-        "con tiempo para prepararse.",
-        "",
-    ]
+    lineas = [f"{icono} <b>AVISO PARA TEMPOAL</b>", ""]
     for ev in eventos:
         lineas.append(f"<b>{ev['titulo']}.</b> {ev['detalle']}")
         lineas.append(f"👉 {ev['preparar']}")
         lineas.append("")
-    if diagnostico:
-        lineas.append(f"🧠 <b>Lectura de la IA ({nombre_ia}):</b> {diagnostico}")
+    if diagnostico and _texto_publico_valido(diagnostico):
+        lineas.append(diagnostico.strip())
         lineas.append("")
     lineas.append(texto_corroboracion(corroboracion, eventos))
-    lineas.append("Datos de Open-Meteo · https://nanarro.github.io/ClimaTempoal/")
     return "\n".join(lineas).strip()
 
 
