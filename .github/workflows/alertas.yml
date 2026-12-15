@@ -10,6 +10,11 @@ on:
   schedule:
     - cron: '12 * * * *'
   workflow_dispatch:
+    inputs:
+      forzar:
+        description: 'Reenviar el aviso actual aunque ya se haya avisado (prueba)'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -44,7 +49,7 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-        run: python scripts/revisar_alertas.py
+        run: python scripts/revisar_alertas.py ${{ inputs.forzar && '--forzar' || '' }}
 
       - name: Guardar estado de alertas si cambió
         run: |
