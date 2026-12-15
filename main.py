@@ -157,8 +157,20 @@ def main():
     logger.info("\n📋 PASO 2d: Narrativa del día (Gemini, opcional)...")
     narrativa_dia = None
     try:
+        corroboracion_smn = None
+        try:
+            from src.vigilancia import corroborar_con_smn
+            corroboracion_smn = corroborar_con_smn()
+            if corroboracion_smn:
+                logger.info(
+                    "✅ SMN corroborado: frente "
+                    f"{corroboracion_smn.get('frente_numero')}, "
+                    f"aviso {corroboracion_smn.get('numero_aviso')}")
+        except Exception as e:
+            logger.warning(f"⚠️  Sin corroboración SMN ({e})")
         narrativa_dia = obtener_narrativa_dia(
-            datos, ensemble=ensemble, groq_api_key=groq_api_key)
+            datos, ensemble=ensemble, groq_api_key=groq_api_key,
+            corroboracion=corroboracion_smn)
         if narrativa_dia:
             logger.info("✅ Narrativa del día lista")
         else:

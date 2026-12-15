@@ -160,7 +160,7 @@ def construir_prompt(daily, ensemble_resumen=None):
     return "\n".join(lineas)
 
 
-def validar_narrativa(texto, fechas_ventana):
+def validar_narrativa(texto, fechas_ventana, publico=True):
     """
     Valida la narrativa de Gemini (pura): True si se puede publicar.
 
@@ -183,6 +183,13 @@ def validar_narrativa(texto, fechas_ventana):
         if _PATRON_ANO.search(normalizado):
             return False
         if "record" in normalizado or "historic" in normalizado:
+            return False
+        # Texto para el público: prohibidos los tecnicismos con
+        # número (corrección de Genaro 2026-12-15). El viento y la
+        # presión se interpretan en palabras, no se listan.
+        if publico and re.search(
+                r"km/h|hpa|\bmb\b|\bmm\b|presion atmosferica|"
+                r"rafagas? de \d|viento de \d", normalizado):
             return False
         ventana = set()
         for fecha in (fechas_ventana or []):
@@ -541,7 +548,7 @@ def _viento_dominante_dia(bloques):
     return "variable"
 
 
-def construir_prompt_dia(datos, ensemble=None):
+def construir_prompt_dia(datos, ensemble=None, corroboracion=None):
     """
     Arma el prompt de la narrativa del día (pura): condiciones
     actuales, los 3 bloques con su probabilidad real de lluvia,
@@ -682,14 +689,37 @@ def construir_prompt_dia(datos, ensemble=None):
     if confianza:
         lineas.append(f"- Confianza del pronóstico: {confianza}.")
 
+    if corroboracion and corroboracion.get('frente_numero'):
+        lineas.append(
+            "- Fuente oficial SMN (CONAGUA): confirma el frente frío "
+            f"número {corroboracion['frente_numero']}"
+            + (f", evento de Norte con rachas de "
+               f"{corroboracion['norte_rachas']} en la región"
+               if corroboracion.get('norte_rachas') else "")
+            + ". Puedes mencionarlo como frente frío número "
+            f"{corroboracion['frente_numero']} porque está confirmado "
+            "oficialmente.")
     lineas.append("")
     lineas.append(
         "Eres el meteorólogo de Protección Civil de Tempoal. Escribe "
         "UN párrafo corto (3 a 5 líneas, unas 500 caracteres) en "
-        "español, con tono serio y amigable, como la actualización "
-        "del día de un meteorólogo: cuenta qué está pasando, cuándo "
-        "llueve más fuerte o más leve, y qué significan el viento y "
-        "la presión. Usa SOLO los datos de arriba: no inventes "
+        "español, AMIGABLE para la gente común de Tempoal, como "
+        "MeteoAlert: interpreta los datos, no los listes. Varía la "
+        "forma de empezar cada día, nunca uses la misma plantilla. "
+        "PROHIBIDO escribir km/h, hPa, mb, mm, presión atmosférica "
+        "o porcentajes: eso no le dice nada a la gente. El viento "
+        "se dice en palabras según su fuerza: si las ráfagas pasan "
+        "de 45 km/h di viento muy fuerte y qué asegurar; 30-45 "
+        "viento fuerte que se va a sentir; menos de eso, viento "
+        "tranquilo o ni lo menciones. La presión nunca se nombra: "
+        "solo su efecto (si sube, el tiempo se estabiliza y se "
+        "despeja; si baja fuerte, viene cambio o lluvia). La "
+        "lluvia se dice en palabras: no llueve, puede llover, "
+        "lluvia casi segura, lluvia fuerte. La temperatura se dice "
+        "como sensación y qué ponerse (chamarra, paraguas). Si hay "
+        "un evento importante (frente frío confirmado, norte, "
+        "tormenta, calor o frío extremo) dilo claro al principio, "
+        "que nadie se sorprenda. Usa SOLO los datos de arriba: no inventes "
         "fechas, frentes con nombre, ni récords, y no escribas años. "
         "Si un fenómeno no aparece en los datos, no lo menciones. "
         "La intensidad de lluvia de cada bloque es la que dice la "
@@ -704,7 +734,8 @@ def construir_prompt_dia(datos, ensemble=None):
 
 def obtener_narrativa_dia(datos, ensemble=None, api_key=None,
                           modelo=MODELO_GEMINI, groq_api_key=None,
-                          permitir_respaldo_groq=True):
+                          permitir_respaldo_groq=True,
+                          corroboracion=None):
     """
     Pide a Gemini la narrativa del día (best-effort, nunca lanza
     excepciones). Devuelve el párrafo validado o None.
@@ -729,7 +760,8 @@ def obtener_narrativa_dia(datos, ensemble=None, api_key=None,
             logger.warning("🤖 Narrativa del día: sin datos diarios, "
                            "se omite")
             return None
-        prompt = construir_prompt_dia(datos, ensemble=ensemble)
+        prompt = construir_prompt_dia(datos, ensemble=ensemble,
+                                      corroboracion=corroboracion)
         texto = llamar_gemini(prompt, llave, modelo,
                               etiqueta="Narrativa del día",
                               groq_api_key=llave_groq)
@@ -740,6 +772,17 @@ def obtener_narrativa_dia(datos, ensemble=None, api_key=None,
         if validar_narrativa(texto, [daily['time'][0]]):
             logger.info("✅ Narrativa del día lista")
             return texto.strip()
+        # Si Gemini metió tecnicismos o no pasó validación, Groq
+        # reintenta con las mismas reglas antes de rendirse.
+        if llave_groq:
+            logger.warning("🤖 Narrativa del día: Gemini no pasó "
+                           "validación, reintenta Groq")
+            texto_groq = llamar_groq(prompt, llave_groq,
+                                     etiqueta="Narrativa del día (Groq)")
+            if texto_groq and validar_narrativa(
+                    texto_groq, [daily['time'][0]]):
+                logger.info("✅ Narrativa del día lista (Groq)")
+                return texto_groq.strip()
         logger.warning("🤖 Narrativa del día: el texto no pasó la "
                        "validación, se omite")
         return None
@@ -1005,7 +1048,7 @@ def obtener_explicacion_alertas(alertas, api_key=None, modelo=MODELO_GEMINI,
         if not texto:
             logger.warning("🤖 Alertas: sin texto de Gemini, se omite")
             return None
-        if validar_narrativa(texto, fechas_ventana):
+        if validar_narrativa(texto, fechas_ventana, publico=False):
             logger.info("✅ Alertas: explicación lista")
             return texto.strip()
         logger.warning("🤖 Alertas: el texto no pasó la validación, "
