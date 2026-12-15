@@ -556,7 +556,8 @@ def publicar_alerta_actual(eventos, ahora, base_dir=None):
     )
 
 
-def revisar_alertas(base_dir=None, ahora=None, enviar=True, datos=None):
+def revisar_alertas(base_dir=None, ahora=None, enviar=True, datos=None,
+                    forzar=False):
     ahora = ahora or datetime.now(TZ)
     datos = datos or obtener_datos_alerta()
     if not datos:
@@ -568,7 +569,7 @@ def revisar_alertas(base_dir=None, ahora=None, enviar=True, datos=None):
         datos, ahora=ahora, snapshot_previo=estado.get("snapshot")
     )
     avisados = dict(estado.get("avisados", {}))
-    nuevos = [
+    nuevos = eventos if forzar else [
         ev for ev in eventos
         if avisados.get(ev["id"]) is None
         or ev["severidad"] > avisados[ev["id"]]
