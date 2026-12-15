@@ -290,8 +290,8 @@ def _segmentos_resumen(dias):
         fecha = lluvioso['fecha']
         segmentos.append(("LLUVIA: ", True))
         segmentos.append(
-            (f"el día más lluvioso será el {_nombre(fecha)} {fecha.day}, "
-             f"con {round(lluvioso['prob_lluvia'])}%. ", False))
+            (f"el día más lluvioso será el {_nombre(fecha)} {fecha.day}. ",
+             False))
     con_viento = [d for d in dias
                   if isinstance(d.get('fecha'), date)
                   and d.get('viento_max') is not None]
@@ -300,8 +300,8 @@ def _segmentos_resumen(dias):
         fecha = ventoso['fecha']
         segmentos.append(("VIENTO: ", True))
         segmentos.append(
-            (f"lo más fuerte, {round(ventoso['viento_max'])} km/h "
-             f"el {_nombre(fecha)} {fecha.day}.", False))
+            (f"el día más ventoso será el {_nombre(fecha)} {fecha.day}.",
+             False))
     return segmentos
 
 
