@@ -49,7 +49,7 @@ EDAD_MINIMA_MINUTOS = 150
 
 
 def interpretacion_reciente(base_dir=None, ahora=None,
-                             edad_minima_minutos=EDAD_MINIMA_MINUTOS):
+                           edad_minima_minutos=EDAD_MINIMA_MINUTOS):
     """True si ya hay una interpretación de hace menos de 2.5 horas.
 
     GitHub retrasa o descarta corridas programadas con frecuencia
@@ -94,12 +94,18 @@ def generar_interpretacion_web(base_dir=None, forzar=False):
     except Exception as e:
         logger.warning(f"🤖 Interpretación web: sin ensemble ({e})")
 
-    # Sin respaldo Groq: la web etiqueta este texto como Gemini y
-    # debe ser realmente Gemini.
+    # Gemini interpreta y Groq respalda si Gemini mete tecnicismos
+    # o falla; la web ya no etiqueta quién lo escribió.
+    corroboracion = None
+    try:
+        from .vigilancia import corroborar_con_smn
+        corroboracion = corroborar_con_smn()
+    except Exception:
+        pass
     texto = obtener_narrativa_dia(
         datos,
         ensemble=ensemble,
-        permitir_respaldo_groq=False,
+        corroboracion=corroboracion,
     )
     if not texto:
         logger.warning("🤖 Interpretación web: Gemini no devolvió texto; "
