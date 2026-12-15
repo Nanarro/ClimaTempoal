@@ -188,7 +188,7 @@ def validar_narrativa(texto, fechas_ventana, publico=True):
         # número (corrección de Genaro 2026-12-15). El viento y la
         # presión se interpretan en palabras, no se listan.
         if publico and re.search(
-                r"km/h|hpa|\bmb\b|\bmm\b|presion atmosferica|"
+                r"km/h|hpa|\bmb\b|\bmm\b|presion|"
                 r"rafagas? de \d|viento de \d", normalizado):
             return False
         ventana = set()
@@ -704,7 +704,7 @@ def construir_prompt_dia(datos, ensemble=None, corroboracion=None):
         "español, AMIGABLE para la gente común de Tempoal, como "
         "MeteoAlert: interpreta los datos, no los listes. Varía la "
         "forma de empezar cada día, nunca uses la misma plantilla. "
-        "PROHIBIDO escribir km/h, hPa, mb, mm, presión atmosférica "
+        "PROHIBIDO escribir km/h, hPa, mb, mm, presión (ni alta ni baja) "
         "o porcentajes: eso no le dice nada a la gente. El viento "
         "se dice en palabras según su fuerza: si las ráfagas pasan "
         "de 45 km/h di viento muy fuerte y qué asegurar; 30-45 "
