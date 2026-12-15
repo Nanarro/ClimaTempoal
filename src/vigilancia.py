@@ -151,15 +151,14 @@ def detectar_eventos(datos, ahora=None, snapshot_previo=None):
                 "frente_frio", fecha, sev,
                 f"Frente frío {etiqueta} en Tempoal",
                 f"La temperatura máxima cae de {tmax_prev:.0f}° a {tmax:.0f}° "
-                f"(mínima {tmin:.0f}°), con viento del norte y ráfagas de "
-                f"hasta {max(rafagas_norte, rafagas):.0f} km/h.",
+                f"(mínima {tmin:.0f}°), con viento fuerte del norte.",
                 "Chamarra gruesa desde temprano y asegurar cosas sueltas.",
             )
         elif rafagas_norte >= 45:
             agregar(
                 "norte", fecha, 3 if rafagas_norte >= 65 else 2,
                 f"Norte fuerte {etiqueta} en Tempoal",
-                f"Ráfagas del norte de hasta {rafagas_norte:.0f} km/h.",
+                "Viento del norte muy fuerte, de los que tumban cosas sueltas.",
                 "Asegurar láminas y objetos sueltos; cuidado al manejar.",
             )
 
@@ -167,8 +166,7 @@ def detectar_eventos(datos, ahora=None, snapshot_previo=None):
             agregar(
                 "viento_fuerte", fecha, 3 if rafagas >= 75 else 2,
                 f"Viento muy fuerte {etiqueta} en Tempoal",
-                f"Viento sostenido de hasta {viento:.0f} km/h con ráfagas "
-                f"de {rafagas:.0f} km/h.",
+"Viento muy fuerte todo el día, con ráfagas peligrosas.",
                 "Asegurar objetos sueltos y alejarse de árboles y anuncios.",
             )
 

@@ -196,7 +196,7 @@ def frase_viento(bloque):
             return None
 
     if rafaga is not None and rafaga >= RAFAGA_FUERTE_KMH:
-        frase += f", con ráfagas de hasta {rafaga:.0f} km/h"
+        frase += ", con ráfagas muy fuertes: aseguren cosas sueltas"
     return frase
 
 
@@ -264,14 +264,13 @@ def frase_presion_dia(bloques):
         return None
     tendencia = presiones[-1] - presiones[0]
     if tendencia <= -PRESION_CAMBIO_HPA:
-        return "La presión viene bajando: la lluvia se mantendrá."
+        return "El tiempo viene cambiando: la lluvia se mantendrá."
     if tendencia >= PRESION_CAMBIO_HPA:
-        return "La presión viene subiendo: el tiempo tiende a mejorar."
+        return "El tiempo tiende a estabilizarse y mejorar."
     if min(presiones) < PRESION_NORMAL_MIN_HPA:
-        return ("Presión baja: ambiente inestable, puede llover en "
-                "cualquier momento.")
+        return "Ambiente inestable: puede llover en cualquier momento."
     if min(presiones) > PRESION_NORMAL_MAX_HPA:
-        return "Presión alta y estable: tiempo tranquilo."
+        return "Tiempo tranquilo y estable."
     return None
 
 

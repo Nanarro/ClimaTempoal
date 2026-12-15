@@ -153,7 +153,7 @@ class TestFraseViento(unittest.TestCase):
                                  viento_dir='NORTE', temp_media=15.0))
         self.assertIn("fuerte", f)
         self.assertIn("ramas", f)
-        self.assertIn("55 km/h", f)  # la ráfaga sí es dato que importa
+        self.assertIn("ráfagas muy fuertes", f)
 
     def test_viento_moderado_lluvia(self):
         f = frase_viento(_bloque(viento_max=25.0, prob_max=80,
@@ -216,7 +216,7 @@ class TestFrasePresionDia(unittest.TestCase):
             _bloque(presion_media=1014),
         ]
         f = frase_presion_dia(bloques)
-        self.assertIn("bajando", f)
+        self.assertIn("cambiando", f)
 
     def test_presion_en_subida(self):
         bloques = [
@@ -224,7 +224,7 @@ class TestFrasePresionDia(unittest.TestCase):
             _bloque(presion_media=1015),
             _bloque(presion_media=1018),
         ]
-        self.assertIn("subiendo", frase_presion_dia(bloques))
+        self.assertIn("estabilizarse", frase_presion_dia(bloques))
 
     def test_presion_baja_absoluta(self):
         bloques = [
@@ -232,7 +232,7 @@ class TestFrasePresionDia(unittest.TestCase):
             _bloque(presion_media=1001),
             _bloque(presion_media=1000),
         ]
-        self.assertIn("baja", frase_presion_dia(bloques))
+        self.assertIn("inestable", frase_presion_dia(bloques))
 
     def test_sin_datos_none(self):
         bloques = [_bloque(presion_media=None) for _ in range(3)]

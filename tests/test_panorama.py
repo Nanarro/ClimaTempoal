@@ -401,8 +401,8 @@ class TestResumenPie(unittest.TestCase):
         self.assertEqual(
             resumen,
             "MADRUGADAS: la más fresca será la del sábado 12, "
-            "con 14 °C. LLUVIA: el día más lluvioso será el jueves 10, "
-            "con 81%. VIENTO: lo más fuerte, 12 km/h el domingo 6.")
+            "con 14 °C. LLUVIA: el día más lluvioso será el jueves 10. "
+            "VIENTO: el día más ventoso será el domingo 6.")
 
     def test_resumen_sin_datos_vacio(self):
         self.assertEqual(_texto_resumen([]), "")
@@ -415,7 +415,7 @@ class TestResumenPie(unittest.TestCase):
                  'prob_lluvia': 70, 'viento_max': None}]
         self.assertEqual(
             _texto_resumen(dias),
-            "LLUVIA: el día más lluvioso será el jueves 3, con 70%.")
+            "LLUVIA: el día más lluvioso será el jueves 3.")
 
 
 class TestTextoPresion(unittest.TestCase):
