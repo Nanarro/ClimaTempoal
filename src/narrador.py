@@ -726,7 +726,7 @@ def construir_prompt_dia(datos, ensemble=None, corroboracion=None):
         "dirección (la dominante del día) o di 'variable' si cambia: "
         "no juntes dos direcciones en una frase, y no mezcles la "
         "velocidad sostenida con las ráfagas en un solo número. "
-        "No saludes ni te presentes, solo la actualización.")
+        "Las temperaturas van con número y grado, ejemplo 16°, nunca en letra. Revisa tu ortografía y mayúsculas antes de responder. No saludes ni te presentes, solo la actualización.")
     return "\n".join(lineas)
 
 
