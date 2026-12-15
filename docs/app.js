@@ -1413,8 +1413,7 @@ function updateSummary() {
       minute: '2-digit',
       hourCycle: 'h23'
     }).format(new Date(currentInterpretation.generatedAt));
-    const source = currentInterpretation.source || 'Gemini';
-    elements.summarySource.textContent = `Interpretación de ${source} · actualizada ${time}`;
+    elements.summarySource.textContent = `Actualizado a las ${time} · Protección Civil Tempoal`;
   } else {
     elements.summarySource.textContent = 'Resumen hecho en la página con los datos de Open-Meteo';
   }
