@@ -757,9 +757,9 @@ class TestConstruirPromptAlertas(unittest.TestCase):
 
 TEXTO_DIA_BUENO = (
     "La lluvia se mantiene todo el día, más fuerte por la mañana "
-    "con 96% de probabilidad.\n"
+    "y es casi segura.\n"
     "Hará frío, con máxima de 17 °C y mínima de 14 °C.\n"
-    "La presión se mantiene estable, así que la lluvia seguirá.")
+    "El tiempo se mantiene estable, así que la lluvia seguirá.")
 
 
 class TestObtenerNarrativaDia(unittest.TestCase):
