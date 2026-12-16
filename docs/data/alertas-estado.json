@@ -4,33 +4,34 @@
   "frente_frio:2026-12-15": 2,
   "frio:2026-12-15": 1,
   "frente_frio:2026-12-14": 2,
-  "frio:2026-12-16": 1
+  "frio:2026-12-16": 1,
+  "lluvia_importante:2026-12-17": 2
  },
  "snapshot": {
   "2026-12-15": {
    "tmax": 17.3,
-   "tmin": 11.8,
+   "tmin": 12.3,
    "lluvia_prob": 0,
    "lluvia_mm": 0.0
   },
   "2026-12-16": {
-   "tmax": 21.2,
-   "tmin": 10.4,
+   "tmax": 21.8,
+   "tmin": 9.7,
    "lluvia_prob": 0,
    "lluvia_mm": 0.0
   },
   "2026-12-17": {
-   "tmax": 17.7,
-   "tmin": 14.5,
-   "lluvia_prob": 95,
-   "lluvia_mm": 7.3
+   "tmax": 17.9,
+   "tmin": 14.4,
+   "lluvia_prob": 94,
+   "lluvia_mm": 9.1
   },
   "2026-12-18": {
-   "tmax": 23.3,
-   "tmin": 16.3,
-   "lluvia_prob": 86,
-   "lluvia_mm": 1.0
+   "tmax": 23.8,
+   "tmin": 16.2,
+   "lluvia_prob": 89,
+   "lluvia_mm": 1.7
   }
  },
- "ultima_revision": "2026-12-16T00:29:38.028608-06:00"
+ "ultima_revision": "2026-12-16T11:54:44.404531-06:00"
 }
