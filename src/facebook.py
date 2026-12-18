@@ -1,0 +1,181 @@
+"""
+Publicación best-effort en la página de Facebook de ClimaTempoal.
+
+Solo actúa si existen los secretos FB_PAGE_ID y FB_PAGE_TOKEN en el
+entorno (GitHub Secrets). Si faltan o la Graph API falla, se registra
+una advertencia y se devuelve False: nunca rompe el envío a Telegram
+ni el reporte diario.
+
+El texto que llega aquí ya es el texto público validado (sin
+tecnicismos, sin etiquetas de IA); solo se le quitan las etiquetas
+HTML de Telegram (<b>, etc.) porque Facebook las mostraría literales.
+"""
+
+import hashlib
+import html
+import json
+import os
+import re
+from pathlib import Path
+
+import requests
+
+from .utils import logger
+
+GRAPH_BASE = "https://graph.facebook.com/v21.0"
+TIMEOUT = 30
+
+
+def configurado():
+    """True si están los dos secretos de Facebook en el entorno."""
+    return bool(os.environ.get("FB_PAGE_ID", "").strip()
+                and os.environ.get("FB_PAGE_TOKEN", "").strip())
+
+
+def texto_plano(texto):
+    """Quita etiquetas HTML de Telegram y deja texto plano legible."""
+    if not texto:
+        return ""
+    plano = re.sub(r"<[^>]+>", "", texto)
+    plano = html.unescape(plano)
+    return re.sub(r"\n{3,}", "\n\n", plano).strip()
+
+
+def _post(ruta, data=None, files=None):
+    """POST a la Graph API; devuelve el JSON o None si falló."""
+    page_id = os.environ["FB_PAGE_ID"].strip()
+    token = os.environ["FB_PAGE_TOKEN"].strip()
+    url = f"{GRAPH_BASE}/{page_id}/{ruta}"
+    payload = dict(data or {})
+    payload["access_token"] = token
+    try:
+        response = requests.post(url, data=payload, files=files,
+                                 timeout=TIMEOUT)
+    except requests.RequestException as e:
+        logger.warning(f"⚠️  Facebook: error de conexión ({e})")
+        return None
+    if response.status_code != 200:
+        # Nunca registrar el token; solo código y mensaje de la API.
+        detalle = ""
+        try:
+            detalle = response.json().get("error", {}).get("message", "")
+        except ValueError:
+            detalle = response.text[:200]
+        logger.warning(
+            f"⚠️  Facebook: la API respondió {response.status_code} "
+            f"{detalle}".strip())
+        return None
+    try:
+        return response.json()
+    except ValueError:
+        logger.warning("⚠️  Facebook: respuesta ilegible de la API")
+        return None
+
+
+def publicar_foto(ruta_imagen, caption=None):
+    """Publica una foto con caption en la página. Best-effort."""
+    if not configurado():
+        logger.info("   Facebook sin secretos, se omite la publicación")
+        return False
+    if not ruta_imagen or not os.path.exists(ruta_imagen):
+        logger.warning(f"⚠️  Facebook: imagen no encontrada: {ruta_imagen}")
+        return False
+    try:
+        with open(ruta_imagen, "rb") as foto:
+            resultado = _post(
+                "photos",
+                data={"caption": texto_plano(caption)} if caption else {},
+                files={"source": foto},
+            )
+    except OSError as e:
+        logger.warning(f"⚠️  Facebook: no se pudo leer la imagen ({e})")
+        return False
+    if resultado and (resultado.get("post_id") or resultado.get("id")):
+        logger.info("✅ Publicado en Facebook")
+        return True
+    return False
+
+
+def publicar_texto(mensaje):
+    """Publica un texto en la página (avisos sin foto). Best-effort."""
+    if not configurado():
+        logger.info("   Facebook sin secretos, se omite la publicación")
+        return False
+    texto = texto_plano(mensaje)
+    if not texto:
+        return False
+    resultado = _post("feed", data={"message": texto})
+    if resultado and resultado.get("id"):
+        logger.info("✅ Publicado en Facebook")
+        return True
+    return False
+
+
+# --- Anti-duplicados -------------------------------------------------
+# La tarjeta diaria puede dispararse dos veces (reintento del workflow
+# o doble disparo); el estado guarda la huella de lo último publicado
+# en docs/data/facebook-estado.json para no repetir el mismo post.
+
+def _ruta_estado(base_dir=None):
+    base = Path(base_dir) if base_dir else Path(__file__).resolve().parent.parent
+    return base / "docs" / "data" / "facebook-estado.json"
+
+
+def _huella(texto):
+    return hashlib.sha256(texto_plano(texto).encode("utf-8")).hexdigest()
+
+
+def ya_publicado(clave, texto, base_dir=None):
+    """True si `clave` ya se publicó con este mismo texto."""
+    ruta = _ruta_estado(base_dir)
+    if not ruta.exists():
+        return False
+    try:
+        estado = json.loads(ruta.read_text(encoding="utf-8"))
+    except (ValueError, OSError):
+        return False
+    return estado.get(clave) == _huella(texto)
+
+
+def registrar_publicado(clave, texto, base_dir=None):
+    ruta = _ruta_estado(base_dir)
+    estado = {}
+    if ruta.exists():
+        try:
+            estado = json.loads(ruta.read_text(encoding="utf-8"))
+        except (ValueError, OSError):
+            estado = {}
+    estado[clave] = _huella(texto)
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    ruta.write_text(json.dumps(estado, ensure_ascii=False, indent=1),
+                    encoding="utf-8")
+
+
+def publicar_tarjeta_diaria(ruta_tarjeta, caption, fecha, base_dir=None):
+    """Tarjeta diaria en Facebook, una sola vez por fecha+caption."""
+    clave = f"tarjeta:{fecha}"
+    if ya_publicado(clave, caption or "", base_dir):
+        logger.info("   Facebook: tarjeta de hoy ya publicada, se omite")
+        return False
+    if publicar_foto(ruta_tarjeta, caption):
+        try:
+            registrar_publicado(clave, caption or "", base_dir)
+        except OSError as e:
+            logger.warning(f"⚠️  Facebook: no se guardó el estado ({e})")
+        return True
+    return False
+
+
+def publicar_aviso(mensaje, clave=None, base_dir=None):
+    """Aviso urgente en Facebook (texto), sin repetir el mismo aviso."""
+    if clave and ya_publicado(clave, mensaje, base_dir):
+        logger.info("   Facebook: aviso ya publicado, se omite")
+        return False
+    if publicar_texto(mensaje):
+        if clave:
+            try:
+                registrar_publicado(clave, mensaje, base_dir)
+            except OSError as e:
+                logger.warning(f"⚠️  Facebook: no se guardó el estado ({e})")
+        return True
+    return False

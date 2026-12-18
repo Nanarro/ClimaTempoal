@@ -336,6 +336,17 @@ def main():
                         f"⚠️  No se pudo guardar la tarjeta para la web: {e}")
         else:
             logger.warning("⚠️  No se pudo enviar la tarjeta, continúa el texto")
+        # Facebook (opcional, best-effort): la misma tarjeta y el
+        # mismo caption público; sin secretos FB_PAGE_ID/FB_PAGE_TOKEN
+        # se omite y si la API falla, Telegram no se ve afectado.
+        try:
+            from src.facebook import publicar_tarjeta_diaria
+            publicar_tarjeta_diaria(
+                ruta_tarjeta, caption_tarjeta,
+                obtener_hora_mexico().date().isoformat(),
+                base_dir=os.path.dirname(os.path.abspath(__file__)))
+        except Exception as e:
+            logger.warning(f"⚠️  Facebook no disponible ({e})")
     if ruta_navidad:
         caption_navidad = generar_caption_navidad(
             distribucion_navidad, interpretacion=interpretacion_navidad)
