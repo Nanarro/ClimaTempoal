@@ -8,7 +8,9 @@ publicada en docs/data/alerta-actual.json para la página web.
 
 Eventos cubiertos: frente frío / norte, viento fuerte, lluvia fuerte
 o importante (incluida la que amanece), tormenta, granizo, niebla
-densa, frío fuerte, calor extremo, UV extremo y cambios bruscos del
+densa, frío fuerte, calor extremo/golpe de calor, UV extremo, río
+Tempoal crecido / riesgo de inundación (GloFAS + lluvia acumulada)
+y cambios bruscos del
 pronóstico frente a la revisión anterior.
 
 Anti-spam: el estado vive en docs/data/alertas-estado.json (se commitea
@@ -30,6 +32,15 @@ LAT = 21.5189
 LON = -98.3867
 TZ = ZoneInfo("America/Mexico_City")
 URL_API = "https://api.open-meteo.com/v1/forecast"
+URL_RIO = "https://flood-api.open-meteo.com/v1/flood"
+# Celda GloFAS del cauce principal del río Tempoal (cuenca Pánuco),
+# al oeste del pueblo; la celda del pueblo es un arroyo menor.
+RIO_LAT, RIO_LON = 21.5, -98.45
+# Percentiles históricos 2015-2025 de esa celda (m3/s): p50=45,
+# p90=205, p95=300, p98=457, p99=658, máximo ~1287.
+RIO_UMBRAL_ATENCION = 300    # ~p95: río muy crecido
+RIO_UMBRAL_IMPORTANTE = 450  # ~p98: riesgo de desbordamiento
+RIO_UMBRAL_SEVERO = 650      # ~p99: avenida mayor
 NOMBRES_SEVERIDAD = {1: "ATENCIÓN", 2: "IMPORTANTE", 3: "SEVERO"}
 
 
@@ -248,13 +259,16 @@ def detectar_eventos(datos, ahora=None, snapshot_previo=None):
             )
 
         if (tmax is not None and tmax >= 38) or (sens_max is not None and sens_max >= 42):
+            sev_calor = 3 if ((tmax or 0) >= 40 or (sens_max or 0) >= 45) else 2
             agregar(
-                "calor_extremo", fecha, 2,
+                "calor_extremo", fecha, sev_calor,
                 f"Calor extremo {etiqueta} en Tempoal",
                 f"Máxima de {tmax:.0f}°"
                 + (f", sensación de {sens_max:.0f}°" if sens_max is not None else "")
                 + ".",
-                "Agua a la mano, sombra y evitar esfuerzo al mediodía.",
+                "Riesgo de golpe de calor: agua a la mano, sombra, ropa "
+                "ligera y evitar esfuerzo y sol directo al mediodía; "
+                "cuidar a niños y adultos mayores.",
             )
         elif uv >= 11:
             agregar(
@@ -297,6 +311,88 @@ def detectar_eventos(datos, ahora=None, snapshot_previo=None):
         if ev["id"] not in por_id or ev["severidad"] > por_id[ev["id"]]["severidad"]:
             por_id[ev["id"]] = ev
     return sorted(por_id.values(), key=lambda e: (-e["severidad"], e["fecha"]))
+
+
+def obtener_datos_rio(max_reintentos=3, timeout=20):
+    """Caudal diario del río Tempoal (GloFAS, Open-Meteo Flood)."""
+    params = {"latitude": RIO_LAT, "longitude": RIO_LON,
+              "daily": "river_discharge", "past_days": 7,
+              "forecast_days": 7}
+    for intento in range(1, max_reintentos + 1):
+        try:
+            r = requests.get(URL_RIO, params=params, timeout=timeout)
+            r.raise_for_status()
+            return r.json()
+        except requests.RequestException as e:
+            logger.warning(f"Río: intento {intento} falló: {e}")
+    return None
+
+
+def detectar_rio(datos_rio, datos=None, ahora=None):
+    """
+    Río Tempoal crecido / inundación. El río responde lento: la
+    avenida tarda ~20 h en bajar, así que se vigila hoy y los
+    próximos días, no solo el momento de la lluvia. Umbrales por
+    percentiles históricos de la celda GloFAS; lluvia acumulada de
+    3 días como factor pluvial. Texto público en palabras; el dato
+    técnico (m3/s) va solo en el detalle interno/ejecutivo.
+    """
+    if not datos_rio:
+        return []
+    ahora = ahora or datetime.now(TZ)
+    d = datos_rio.get("daily", {})
+    fechas, caudales = d.get("time", []), d.get("river_discharge", [])
+    lluvia_acum = 0
+    if datos:
+        lluvia_acum = sum(v or 0 for v in
+                          datos["daily"]["precipitation_sum"][1:4])
+    eventos = []
+    for fecha, caudal in zip(fechas, caudales):
+        if caudal is None or fecha < ahora.date().isoformat():
+            continue
+        if caudal >= RIO_UMBRAL_SEVERO:
+            sev, nivel = 3, "avenida mayor, con riesgo alto de desbordamiento"
+        elif caudal >= RIO_UMBRAL_IMPORTANTE:
+            sev, nivel = 2, "muy crecido, con riesgo de desbordamiento en zonas bajas"
+        elif caudal >= RIO_UMBRAL_ATENCION:
+            sev, nivel = 1, "muy crecido"
+        else:
+            continue
+        # Lluvia acumulada fuerte sube un nivel (tope 3)
+        if lluvia_acum >= 75 and sev < 3:
+            sev += 1
+        etiqueta = ("hoy" if fecha == ahora.date().isoformat()
+                    else f"el {fecha[8:10]}/{fecha[5:7]}")
+        eventos.append({
+            "id": f"rio_crecido:{fecha}", "tipo": "rio_crecido",
+            "fecha": fecha, "severidad": sev,
+            "titulo": f"Río Tempoal {nivel} {etiqueta}",
+            "detalle": ("El río viene " + nivel + ". Las zonas bajas y "
+                        "caminos junto al río pueden inundarse; la "
+                        "crecida tarda en bajar, así que hay que estar "
+                        "atentos aunque ya no llueva."),
+            "detalle_tecnico": (f"Caudal GloFAS {caudal:.0f} m3/s "
+                                f"(p95=300, p98=457, p99=658); lluvia "
+                                f"acumulada 3 días {lluvia_acum:.0f} mm."),
+            "preparar": ("No cruzar vados ni caminos inundados, alejar "
+                         "animales y cosas de zonas bajas y seguir los "
+                         "avisos de Protección Civil."),
+        })
+        break  # solo el primer día que rebasa; anti-spam por fecha
+    if not eventos and lluvia_acum >= 120:
+        fecha = ahora.date().isoformat()
+        eventos.append({
+            "id": f"inundacion_pluvial:{fecha}",
+            "tipo": "inundacion_pluvial", "fecha": fecha, "severidad": 2,
+            "titulo": "Riesgo de inundaciones por lluvia acumulada en Tempoal",
+            "detalle": ("Ha llovido mucho en pocos días: calles, "
+                        "encharcamientos y zonas bajas pueden inundarse "
+                        "aunque el río todavía no se desborde."),
+            "detalle_tecnico": f"Lluvia acumulada 3 días {lluvia_acum:.0f} mm.",
+            "preparar": ("No cruzar calles inundadas y estar atentos a "
+                         "los avisos de Protección Civil."),
+        })
+    return eventos
 
 
 def snapshot(datos):
@@ -555,7 +651,7 @@ def publicar_alerta_actual(eventos, ahora, base_dir=None):
 
 
 def revisar_alertas(base_dir=None, ahora=None, enviar=True, datos=None,
-                    forzar=False):
+                    forzar=False, datos_rio="auto"):
     ahora = ahora or datetime.now(TZ)
     datos = datos or obtener_datos_alerta()
     if not datos:
@@ -566,6 +662,10 @@ def revisar_alertas(base_dir=None, ahora=None, enviar=True, datos=None,
     eventos = detectar_eventos(
         datos, ahora=ahora, snapshot_previo=estado.get("snapshot")
     )
+    if datos_rio == "auto":
+        datos_rio = obtener_datos_rio()
+    eventos = sorted(eventos + detectar_rio(datos_rio, datos, ahora),
+                     key=lambda e: (-e["severidad"], e["fecha"]))
     avisados = dict(estado.get("avisados", {}))
     nuevos = eventos if forzar else [
         ev for ev in eventos

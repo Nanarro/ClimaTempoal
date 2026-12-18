@@ -80,3 +80,45 @@ class TestVigilancia(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestRioYCalor(unittest.TestCase):
+    def setUp(self):
+        self.ahora = datetime(2026, 12, 14, 10, 0, tzinfo=TZ)
+
+    def rio(self, caudal, fecha="2026-12-15"):
+        return {"daily": {"time": ["2026-12-14", fecha],
+                          "river_discharge": [50, caudal]}}
+
+    def test_rio_normal_sin_evento(self):
+        from src.vigilancia import detectar_rio
+        self.assertEqual(detectar_rio(self.rio(120), datos_base(), self.ahora), [])
+
+    def test_rio_crecido_severidades(self):
+        from src.vigilancia import detectar_rio
+        for caudal, sev in [(320, 1), (500, 2), (700, 3)]:
+            ev = detectar_rio(self.rio(caudal), datos_base(), self.ahora)
+            self.assertEqual(ev[0]["severidad"], sev)
+            self.assertNotIn("m3/s", ev[0]["detalle"])  # público sin tecnicismos
+            self.assertIn("m3/s", ev[0]["detalle_tecnico"])
+
+    def test_lluvia_acumulada_sube_nivel(self):
+        from src.vigilancia import detectar_rio
+        d = datos_base(lluvia_mm=(0, 30, 30, 30))
+        ev = detectar_rio(self.rio(320), d, self.ahora)
+        self.assertEqual(ev[0]["severidad"], 2)
+
+    def test_inundacion_pluvial_sin_rio(self):
+        from src.vigilancia import detectar_rio
+        d = datos_base(lluvia_mm=(0, 50, 50, 50))
+        ev = detectar_rio(self.rio(100), d, self.ahora)
+        self.assertEqual(ev[0]["tipo"], "inundacion_pluvial")
+
+    def test_calor_extremo_severo_y_golpe(self):
+        d = datos_base(tmax=(30, 41, 40, 30), tmin=(20, 24, 24, 20),
+                       lluvia_mm=(0, 0, 0, 0), lluvia_prob=(0, 0, 0, 0),
+                       rafagas=(10, 10, 10, 10), codigo=(1, 1, 1, 1))
+        ev = [e for e in detectar_eventos(d, self.ahora)
+              if e["tipo"] == "calor_extremo"]
+        self.assertTrue(ev and ev[0]["severidad"] == 3)
+        self.assertIn("golpe de calor", ev[0]["preparar"])
