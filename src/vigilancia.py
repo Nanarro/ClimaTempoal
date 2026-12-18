@@ -108,12 +108,21 @@ def detectar_eventos(datos, ahora=None, snapshot_previo=None):
     d = datos["daily"]
     eventos = []
 
-    def agregar(tipo, fecha, severidad, titulo, detalle, preparar):
-        eventos.append({
+    def agregar(tipo, fecha, severidad, titulo, detalle, preparar,
+                detalle_tecnico=None):
+        # detalle/preparar son PUBLICOS (Telegram, Facebook, web):
+        # palabras simples, sin mm, %, km/h ni "sensación". El dato
+        # técnico va aparte en detalle_tecnico y solo llega al
+        # informe ejecutivo de Protección Civil; formatear_aviso y
+        # publicar_alerta_actual nunca lo incluyen.
+        ev = {
             "id": f"{tipo}:{fecha}", "tipo": tipo, "fecha": fecha,
             "severidad": severidad, "titulo": titulo,
             "detalle": detalle, "preparar": preparar,
-        })
+        }
+        if detalle_tecnico:
+            ev["detalle_tecnico"] = detalle_tecnico
+        eventos.append(ev)
 
     for idx in (1, 2):
         if idx >= len(d["time"]):
@@ -192,37 +201,44 @@ def detectar_eventos(datos, ahora=None, snapshot_previo=None):
             agregar(
                 "tormenta", fecha, 2,
                 f"Tormenta eléctrica {etiqueta} en Tempoal",
-                f"Tormenta con probabilidad de lluvia de {lluvia_prob:.0f}% "
-                f"y unos {lluvia_mm:.0f} mm esperados.",
+                "Tormenta eléctrica con lluvia fuerte por ratos.",
                 "Evitar estar a la intemperie cuando truene; desconectar "
                 "aparatos sensibles.",
+                detalle_tecnico=(
+                    f"Probabilidad de lluvia {lluvia_prob:.0f}%, "
+                    f"{lluvia_mm:.0f} mm esperados en el día."),
             )
 
         if lluvia_mm >= 25 or lluvia_hora_max >= 10:
             agregar(
                 "lluvia_fuerte", fecha, 3,
                 f"Lluvia fuerte {etiqueta} en Tempoal",
-                f"Se esperan unos {lluvia_mm:.0f} mm en el día, con ratos "
-                f"de hasta {lluvia_hora_max:.0f} mm por hora.",
+                "Lluvia fuerte durante el día, con ratos de aguacero.",
                 "Paraguas e impermeable; cuidado con encharcamientos y "
                 "calles que se inundan.",
+                detalle_tecnico=(
+                    f"{lluvia_mm:.0f} mm esperados en el día, hasta "
+                    f"{lluvia_hora_max:.0f} mm por hora."),
             )
         elif lluvia_mm >= 8 and lluvia_prob >= 80 or lluvia_mm >= 10 and lluvia_prob >= 70:
             agregar(
                 "lluvia_importante", fecha, 2,
                 f"Lluvia importante {etiqueta} en Tempoal",
-                f"Probabilidad de {lluvia_prob:.0f}% con unos "
-                f"{lluvia_mm:.0f} mm esperados.",
+                "Lluvia casi segura durante el día.",
                 "Salir con paraguas y tiempo extra.",
+                detalle_tecnico=(
+                    f"Probabilidad de lluvia {lluvia_prob:.0f}%, "
+                    f"{lluvia_mm:.0f} mm esperados en el día."),
             )
         elif idx == 2 and prob_manana >= 70 and lluvia_manana_mm >= 3:
             agregar(
                 "lluvia_amanece", fecha, 1,
                 "Mañana amanece lloviendo en Tempoal",
-                f"En la madrugada y mañana la probabilidad de lluvia es "
-                f"de {prob_manana:.0f}% (unos {lluvia_manana_mm:.0f} mm "
-                f"antes de las 10 a.m.).",
+                "Lluvia casi segura en la madrugada y por la mañana.",
                 "Dejar el paraguas listo desde esta noche.",
+                detalle_tecnico=(
+                    f"Probabilidad {prob_manana:.0f}%, "
+                    f"{lluvia_manana_mm:.0f} mm antes de las 10 a.m."),
             )
 
         if codigos_dia & {71, 73, 75, 77, 85, 86}:
@@ -232,8 +248,8 @@ def detectar_eventos(datos, ahora=None, snapshot_previo=None):
                 "Con un frente frío el modelo a veces marca nieve por el "
                 "aire frío en altura, aunque en el suelo no llegue a nevar. "
                 f"La mínima esperada es de {tmin:.0f}°.",
-                "No alarmarse todavía: revisar la lectura de la IA en este "
-                "aviso y abrigarse por el frío, que ese sí es seguro.",
+                "No alarmarse todavía: abrigarse por el frío, que ese "
+                "sí es seguro.",
             )
 
         if (codigos_dia & {45, 48}) and (
@@ -251,11 +267,16 @@ def detectar_eventos(datos, ahora=None, snapshot_previo=None):
             agregar(
                 "frio", fecha, sev,
                 f"Frío fuerte {etiqueta} en Tempoal",
-                f"Mínima de {tmin:.0f}°"
-                + (f", sensación de {sens_min:.0f}°" if sens_min is not None else "")
-                + f"; máxima de solo {tmax:.0f}°.",
+                f"Mínima de {tmin:.0f}° y máxima de solo {tmax:.0f}°"
+                + ("; se va a sentir todavía más frío con el viento."
+                   if sens_min is not None and sens_min <= tmin - 3
+                   else "."),
                 "Chamarra gruesa, sobre todo temprano y en la noche; "
                 "cuidar a niños y adultos mayores.",
+                detalle_tecnico=(
+                    f"Mínima {tmin:.0f} C, sensación mínima "
+                    f"{sens_min:.0f} C, máxima {tmax:.0f} C."
+                    if sens_min is not None else None),
             )
 
         if (tmax is not None and tmax >= 38) or (sens_max is not None and sens_max >= 42):
@@ -264,18 +285,25 @@ def detectar_eventos(datos, ahora=None, snapshot_previo=None):
                 "calor_extremo", fecha, sev_calor,
                 f"Calor extremo {etiqueta} en Tempoal",
                 f"Máxima de {tmax:.0f}°"
-                + (f", sensación de {sens_max:.0f}°" if sens_max is not None else "")
-                + ".",
+                + ("; se va a sentir todavía más calor."
+                   if sens_max is not None and tmax is not None
+                   and sens_max >= tmax + 3 else "."),
                 "Riesgo de golpe de calor: agua a la mano, sombra, ropa "
                 "ligera y evitar esfuerzo y sol directo al mediodía; "
                 "cuidar a niños y adultos mayores.",
+                detalle_tecnico=(
+                    f"Máxima {tmax:.0f} C, sensación máxima "
+                    f"{sens_max:.0f} C, UV máximo {uv:.0f}."
+                    if sens_max is not None and tmax is not None
+                    else None),
             )
         elif uv >= 11:
             agregar(
                 "uv_extremo", fecha, 1,
                 f"Sol muy fuerte {etiqueta} en Tempoal",
-                f"Índice UV máximo de {uv:.0f} (extremo).",
+                "Sol extremo al mediodía: quema la piel en poco tiempo.",
                 "Protector solar, gorra y sombra entre 11 a.m. y 4 p.m.",
+                detalle_tecnico=f"Índice UV máximo {uv:.0f}.",
             )
 
     if snapshot_previo and len(d["time"]) > 2:
@@ -290,9 +318,12 @@ def detectar_eventos(datos, ahora=None, snapshot_previo=None):
                 agregar(
                     "cambio_brusco_lluvia", fecha_manana, 2,
                     "El pronóstico cambió: mañana ahora sí llueve",
-                    f"Ayer la probabilidad de lluvia para mañana era de "
-                    f"{prob_antes:.0f}% y ahora subió a {prob_ahora:.0f}%.",
+                    "Ayer casi no se esperaba lluvia para mañana y "
+                    "ahora la lluvia es casi segura.",
                     "Paraguas listo desde esta noche.",
+                    detalle_tecnico=(
+                        f"Probabilidad de lluvia de mañana: de "
+                        f"{prob_antes:.0f}% a {prob_ahora:.0f}%."),
                 )
             if (
                 tmax_antes is not None and tmax_ahora is not None
@@ -328,72 +359,150 @@ def obtener_datos_rio(max_reintentos=3, timeout=20):
     return None
 
 
+def _etiqueta_fecha(fecha, hoy):
+    """'hoy' / 'mañana' / 'pasado mañana' / 'el 20/12' en simple."""
+    delta = (datetime.fromisoformat(fecha).date() - hoy).days
+    if delta == 0:
+        return "hoy"
+    if delta == 1:
+        return "mañana"
+    if delta == 2:
+        return "pasado mañana"
+    return f"el {fecha[8:10]}/{fecha[5:7]}"
+
+
+def _lluvia_pasada_y_pronosticada(datos, hoy):
+    """
+    (lluvia_ayer_mm o None, lluvia_pronosticada_3d_mm).
+
+    OJO con los índices: obtener_datos_alerta pide past_days=1, así
+    que daily[0]=ayer, daily[1]=hoy, daily[2]=mañana, daily[3]=pasado
+    mañana; el reporte diario (main) no pide pasado y daily[0]=hoy.
+    Por eso se busca por FECHA, nunca por índice fijo: la suma de
+    3 días es pronóstico (hoy+mañana+pasado mañana), no lluvia que
+    ya cayó, y el texto público debe decirlo así.
+    """
+    if not datos:
+        return None, 0
+    daily = datos.get("daily", {}) or {}
+    por_fecha = dict(zip(daily.get("time", []),
+                         daily.get("precipitation_sum", [])))
+    ayer = por_fecha.get((hoy - timedelta(days=1)).isoformat())
+    pronosticada = sum(
+        por_fecha.get((hoy + timedelta(days=i)).isoformat()) or 0
+        for i in range(3))
+    return ayer, pronosticada
+
+
 def detectar_rio(datos_rio, datos=None, ahora=None):
     """
     Río Tempoal crecido / inundación. El río responde lento: la
     avenida tarda ~20 h en bajar, así que se vigila hoy y los
     próximos días, no solo el momento de la lluvia. Umbrales por
-    percentiles históricos de la celda GloFAS; lluvia acumulada de
-    3 días como factor pluvial. Texto público en palabras; el dato
-    técnico (m3/s) va solo en el detalle interno/ejecutivo.
+    percentiles históricos de la celda GloFAS; lluvia pronosticada
+    de 3 días (y la de ayer, si hay dato) como factor pluvial.
+
+    Se avisa UNA vez por el PICO de la ventana (severidad máxima y
+    su fecha), no por el primer día que rebasa: si hoy rebasa leve
+    y en 2-3 días viene la avenida mayor, el aviso sale ya con la
+    severidad del pico, dice cuándo empieza a crecer y cuándo es
+    el punto más alto, y el id va anclado a la fecha del pico para
+    que el anti-spam no tape la avenida ni repita cada día.
+
+    Texto público en palabras; el dato técnico (m3/s, mm) va solo
+    en detalle_tecnico, que llega al informe ejecutivo diario de
+    Protección Civil (formato.generar_mensaje_completo). Nunca va
+    al aviso público ni al JSON público de la web.
     """
     if not datos_rio:
         return []
     ahora = ahora or datetime.now(TZ)
+    hoy = ahora.date()
     d = datos_rio.get("daily", {})
     fechas, caudales = d.get("time", []), d.get("river_discharge", [])
-    lluvia_acum = 0
+    lluvia_ayer, lluvia_pron = _lluvia_pasada_y_pronosticada(datos, hoy)
+    # Suelo ya mojado (ayer+hoy) también cuenta como factor pluvial.
+    lluvia_hoy = 0
     if datos:
-        lluvia_acum = sum(v or 0 for v in
-                          datos["daily"]["precipitation_sum"][1:4])
+        daily = datos.get("daily", {}) or {}
+        por_fecha = dict(zip(daily.get("time", []),
+                             daily.get("precipitation_sum", [])))
+        lluvia_hoy = por_fecha.get(hoy.isoformat()) or 0
+    lluvia_factor = max(lluvia_pron, (lluvia_ayer or 0) + lluvia_hoy)
+    detalle_lluvia = (
+        f"lluvia pronosticada hoy+2 días {lluvia_pron:.0f} mm"
+        + (f", ayer {lluvia_ayer:.0f} mm" if lluvia_ayer is not None
+           else ", sin dato de ayer"))
+    futuros = [(f, c) for f, c in zip(fechas, caudales)
+               if c is not None and f >= hoy.isoformat()]
     eventos = []
-    for fecha, caudal in zip(fechas, caudales):
-        if caudal is None or fecha < ahora.date().isoformat():
-            continue
-        if caudal >= RIO_UMBRAL_SEVERO:
+    sobre_umbral = [(f, c) for f, c in futuros
+                    if c >= RIO_UMBRAL_ATENCION]
+    if sobre_umbral:
+        fecha_inicio, caudal_inicio = sobre_umbral[0]
+        fecha_pico, caudal_pico = max(futuros, key=lambda fc: fc[1])
+        if caudal_pico >= RIO_UMBRAL_SEVERO:
             sev, nivel = 3, "avenida mayor, con riesgo alto de desbordamiento"
-        elif caudal >= RIO_UMBRAL_IMPORTANTE:
+        elif caudal_pico >= RIO_UMBRAL_IMPORTANTE:
             sev, nivel = 2, "muy crecido, con riesgo de desbordamiento en zonas bajas"
-        elif caudal >= RIO_UMBRAL_ATENCION:
-            sev, nivel = 1, "muy crecido"
         else:
-            continue
+            sev, nivel = 1, "muy crecido"
         # Lluvia acumulada fuerte sube un nivel (tope 3)
-        if lluvia_acum >= 75 and sev < 3:
+        if lluvia_factor >= 75 and sev < 3:
             sev += 1
-        etiqueta = ("hoy" if fecha == ahora.date().isoformat()
-                    else f"el {fecha[8:10]}/{fecha[5:7]}")
+        etiqueta_inicio = _etiqueta_fecha(fecha_inicio, hoy)
+        etiqueta_pico = _etiqueta_fecha(fecha_pico, hoy)
+        if fecha_inicio == fecha_pico:
+            cuando = (f"El río ya viene crecido {etiqueta_pico}."
+                      if fecha_pico == hoy.isoformat() else
+                      f"El río empezará a crecer {etiqueta_pico} y ese "
+                      "será su punto más alto.")
+        elif fecha_inicio == hoy.isoformat():
+            cuando = (f"El río ya viene crecido hoy y seguirá "
+                      f"creciendo: su punto más alto se espera "
+                      f"{etiqueta_pico}.")
+        else:
+            cuando = (f"El río empezará a crecer {etiqueta_inicio} y "
+                      f"su punto más alto se espera {etiqueta_pico}.")
         eventos.append({
-            "id": f"rio_crecido:{fecha}", "tipo": "rio_crecido",
-            "fecha": fecha, "severidad": sev,
-            "titulo": f"Río Tempoal {nivel} {etiqueta}",
-            "detalle": ("El río viene " + nivel + ". Las zonas bajas y "
-                        "caminos junto al río pueden inundarse; la "
-                        "crecida tarda en bajar, así que hay que estar "
-                        "atentos aunque ya no llueva."),
-            "detalle_tecnico": (f"Caudal GloFAS {caudal:.0f} m3/s "
-                                f"(p95=300, p98=457, p99=658); lluvia "
-                                f"acumulada 3 días {lluvia_acum:.0f} mm."),
+            "id": f"rio_crecido:{fecha_pico}", "tipo": "rio_crecido",
+            "fecha": fecha_pico, "severidad": sev,
+            "titulo": f"Río Tempoal {nivel} {etiqueta_pico}",
+            "detalle": (cuando + " Las zonas bajas y caminos junto "
+                        "al río pueden inundarse; la crecida tarda en "
+                        "bajar, así que hay que estar atentos aunque "
+                        "ya no llueva."),
+            "detalle_tecnico": (
+                f"Caudal GloFAS pico {caudal_pico:.0f} m3/s el "
+                f"{fecha_pico} (inicio de crecida {fecha_inicio} con "
+                f"{caudal_inicio:.0f} m3/s; p95=300, p98=457, "
+                f"p99=658); {detalle_lluvia}."),
             "preparar": ("No cruzar vados ni caminos inundados, alejar "
                          "animales y cosas de zonas bajas y seguir los "
                          "avisos de Protección Civil."),
         })
-        break  # solo el primer día que rebasa; anti-spam por fecha
-    if not eventos and lluvia_acum >= 120:
-        fecha = ahora.date().isoformat()
+    elif lluvia_factor >= 120:
+        # Sin río sobre el umbral, pero mucha lluvia en pocos días:
+        # decir si ya cayó o si viene, según el dato real.
+        ya_cayo = (lluvia_ayer or 0) + lluvia_hoy >= 120
+        fecha = hoy.isoformat()
         eventos.append({
             "id": f"inundacion_pluvial:{fecha}",
             "tipo": "inundacion_pluvial", "fecha": fecha, "severidad": 2,
             "titulo": "Riesgo de inundaciones por lluvia acumulada en Tempoal",
-            "detalle": ("Ha llovido mucho en pocos días: calles, "
-                        "encharcamientos y zonas bajas pueden inundarse "
-                        "aunque el río todavía no se desborde."),
-            "detalle_tecnico": f"Lluvia acumulada 3 días {lluvia_acum:.0f} mm.",
+            "detalle": (
+                ("Ya llovió mucho entre ayer y hoy: calles, "
+                 "encharcamientos y zonas bajas pueden inundarse "
+                 "aunque el río todavía no se desborde.")
+                if ya_cayo else
+                ("Viene mucha lluvia en pocos días: calles, "
+                 "encharcamientos y zonas bajas pueden inundarse "
+                 "aunque el río todavía no se desborde.")),
+            "detalle_tecnico": f"Factor pluvial: {detalle_lluvia}.",
             "preparar": ("No cruzar calles inundadas y estar atentos a "
                          "los avisos de Protección Civil."),
         })
     return eventos
-
 
 def snapshot(datos):
     d = datos["daily"]
@@ -520,7 +629,8 @@ def _texto_publico_valido(texto):
     t = texto.lower()
     return not re.search(
         r"km/h|hpa|\bmm\b|\d+\s*%|presión atmosférica|"
-        r"modelo exagera|sensación térmica|ráfagas de \d", t)
+        r"modelo exagera|sensación|ráfagas de \d|m3/s|m³|caudal|"
+        r"glofas|índice uv", t)
 
 
 def diagnosticar_con_ia(eventos, datos, corroboracion=None):
@@ -569,7 +679,8 @@ def diagnosticar_con_ia(eventos, datos, corroboracion=None):
         "común de Tempoal, como MeteoAlert. Primero diagnostica en "
         "silencio si es creíble o error del modelo (ej. nieve marcada "
         "por aire frío en altura: en Tempoal no nieva, dilo simple). "
-        "PROHIBIDO: km/h, hPa, mm, porcentajes, 'sensación térmica', "
+        "PROHIBIDO: km/h, hPa, mm, porcentajes, 'sensación', caudal, "
+        "m3/s, "
         "'el modelo exagera', mencionar IA o modelos. El viento se "
         "dice en palabras: tranquilo, fuerte o muy fuerte, y qué "
         "hacer. Di qué se va a sentir, cuándo y qué ponerse o "
@@ -640,11 +751,21 @@ def guardar_estado(estado, base_dir=None):
                     encoding="utf-8")
 
 
+# Únicos campos que pueden salir al JSON público de la web.
+# detalle_tecnico (caudal m3/s, mm, %) es solo para Protección
+# Civil y NUNCA se publica aquí.
+CAMPOS_PUBLICOS = ("id", "tipo", "fecha", "severidad", "titulo",
+                   "detalle", "preparar")
+
+
 def publicar_alerta_actual(eventos, ahora, base_dir=None):
     ruta = _base(base_dir) / "docs" / "data" / "alerta-actual.json"
     ruta.parent.mkdir(parents=True, exist_ok=True)
+    publicos = [{k: ev[k] for k in CAMPOS_PUBLICOS if k in ev}
+                for ev in eventos]
     ruta.write_text(
-        json.dumps({"actualizada": ahora.isoformat(), "eventos": eventos},
+        json.dumps({"actualizada": ahora.isoformat(),
+                    "eventos": publicos},
                    ensure_ascii=False, indent=1),
         encoding="utf-8",
     )
