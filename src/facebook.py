@@ -179,3 +179,81 @@ def publicar_aviso(mensaje, clave=None, base_dir=None):
                 logger.warning(f"⚠️  Facebook: no se guardó el estado ({e})")
         return True
     return False
+
+
+# --- Presentación (about/bio) con el clima del momento -------------
+# La nota/burbuja del perfil ("Comparte una canción...") NO se puede
+# tocar por API; lo actualizable es la presentación de la página:
+# POST /{page-id} con about (corto, límite 100 caracteres según Meta),
+# description (largo) y website. Requiere pages_manage_metadata en el
+# token; si falta, la API responde error y esto queda en advertencia
+# (best-effort, nunca rompe alertas ni Telegram).
+
+SITIO_WEB = "https://nanarro.github.io/ClimaTempoal/"
+_CIERRE_PRESENTACION = ("Proyecto comunitario orientado a Protección "
+                        "Civil · No es página oficial")
+
+_CONDICIONES = {
+    0: ("☀️", "despejado"), 1: ("🌤️", "mayormente despejado"),
+    2: ("⛅", "parcialmente nublado"), 3: ("☁️", "nublado"),
+    45: ("🌫️", "con niebla"), 48: ("🌫️", "con niebla"),
+    51: ("🌦️", "con llovizna"), 53: ("🌧️", "con llovizna"),
+    55: ("🌧️", "con llovizna"), 61: ("🌧️", "con lluvia ligera"),
+    63: ("🌧️", "con lluvia"), 65: ("⛈️", "con lluvia fuerte"),
+    71: ("🌨️", "con nieve"), 73: ("🌨️", "con nieve"),
+    75: ("❄️", "con nieve"), 80: ("🌦️", "con chubascos"),
+    81: ("⛈️", "con chubascos"), 82: ("⛈️", "con chubascos fuertes"),
+    95: ("⛈️", "con tormenta"), 96: ("⛈️", "con tormenta y granizo"),
+    99: ("⛈️", "con tormenta y granizo"),
+}
+
+
+def texto_presentacion(temperatura, codigo_clima):
+    """(about corto <=100, description larga) en palabras simples."""
+    emoji, condicion = _CONDICIONES.get(codigo_clima, ("🌡️", "variable"))
+    clima = f"{emoji} Tempoal ahora: {temperatura:.0f}°, {condicion}."
+    larga = f"{clima} {_CIERRE_PRESENTACION}"
+    corta = larga
+    if len(corta) > 100:
+        corta = (f"{clima} Proyecto comunitario orientado a "
+                 "Protección Civil · No oficial")
+    if len(corta) > 100:
+        corta = corta[:100].rstrip()
+    return corta, larga
+
+
+def actualizar_presentacion(temperatura, codigo_clima, base_dir=None):
+    """Actualiza about/description/website si el clima cambió."""
+    if not configurado() or temperatura is None:
+        return False
+    corta, larga = texto_presentacion(temperatura, codigo_clima)
+    if ya_publicado("presentacion", larga, base_dir):
+        logger.info("   Facebook: presentación sin cambios, se omite")
+        return False
+    page_id = os.environ["FB_PAGE_ID"].strip()
+    token = os.environ["FB_PAGE_TOKEN"].strip()
+    try:
+        response = requests.post(
+            f"{GRAPH_BASE}/{page_id}",
+            data={"about": corta, "description": larga,
+                  "website": SITIO_WEB, "access_token": token},
+            timeout=TIMEOUT)
+    except requests.RequestException as e:
+        logger.warning(f"⚠️  Facebook presentación: sin conexión ({e})")
+        return False
+    if response.status_code != 200:
+        detalle = ""
+        try:
+            detalle = response.json().get("error", {}).get("message", "")
+        except ValueError:
+            detalle = response.text[:200]
+        logger.warning(
+            f"⚠️  Facebook presentación: la API respondió "
+            f"{response.status_code} {detalle}".strip())
+        return False
+    try:
+        registrar_publicado("presentacion", larga, base_dir)
+    except OSError as e:
+        logger.warning(f"⚠️  Facebook: no se guardó el estado ({e})")
+    logger.info("✅ Presentación de Facebook actualizada con el clima")
+    return True

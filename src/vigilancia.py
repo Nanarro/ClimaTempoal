@@ -61,6 +61,7 @@ def obtener_datos_alerta(max_reintentos=3, timeout=20):
             "precipitation_probability_max", "wind_speed_10m_max",
             "wind_gusts_10m_max", "wind_direction_10m_dominant",
         ],
+        "current": ["temperature_2m", "weather_code", "is_day"],
         "timezone": "America/Mexico_City",
         "past_days": 1,
         "forecast_days": 3,
@@ -851,6 +852,20 @@ def revisar_alertas(base_dir=None, ahora=None, enviar=True, datos=None,
     ):
         guardar_estado(estado_nuevo, base_dir)
     publicar_alerta_actual(eventos, ahora, base_dir)
+
+    # Presentación de Facebook con el clima del momento (best-effort):
+    # cada revisión horaria, solo si cambió; un fallo (p. ej. falta
+    # pages_manage_metadata en el token) nunca afecta las alertas.
+    if enviar:
+        try:
+            actual = datos.get("current") or {}
+            from .facebook import actualizar_presentacion
+            actualizar_presentacion(
+                actual.get("temperature_2m"),
+                actual.get("weather_code"),
+                base_dir=base_dir)
+        except Exception as e:
+            logger.warning(f"⚠️  Presentación Facebook no disponible ({e})")
 
     logger.info(
         f"Alertas: {len(eventos)} evento(s) detectado(s), "

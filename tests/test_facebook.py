@@ -94,5 +94,53 @@ class TestFacebook(unittest.TestCase):
             self.assertEqual(post.call_count, 1)
 
 
+    def test_texto_presentacion_simple_y_corto(self):
+        corta, larga = facebook.texto_presentacion(24.4, 0)
+        self.assertLessEqual(len(corta), 100)
+        self.assertIn("Tempoal ahora: 24°, despejado", larga)
+        self.assertIn("orientado a Protección Civil", larga)
+        self.assertIn("No es página oficial", larga)
+        for tecnico in ("km/h", "hPa", "mm", "%", "sensación"):
+            self.assertNotIn(tecnico, larga)
+
+    def test_actualizar_presentacion_ok_y_sin_repetir(self):
+        with tempfile.TemporaryDirectory() as base, \
+                mock.patch.dict(os.environ, ENV), \
+                mock.patch("src.facebook.requests.post",
+                           return_value=FakeResponse(
+                               200, {"success": True})) as post:
+            self.assertTrue(facebook.actualizar_presentacion(
+                24.4, 0, base_dir=base))
+            url = post.call_args[0][0]
+            self.assertTrue(url.endswith("/123"), url)
+            data = post.call_args[1]["data"]
+            self.assertIn("Tempoal ahora", data["about"])
+            self.assertEqual(data["website"], facebook.SITIO_WEB)
+            # Mismo clima: no vuelve a llamar a la API.
+            self.assertFalse(facebook.actualizar_presentacion(
+                24.4, 0, base_dir=base))
+            self.assertEqual(post.call_count, 1)
+            # Cambia el clima: sí actualiza.
+            self.assertTrue(facebook.actualizar_presentacion(
+                18.0, 63, base_dir=base))
+            self.assertEqual(post.call_count, 2)
+
+    def test_presentacion_sin_permiso_no_rompe(self):
+        with tempfile.TemporaryDirectory() as base, \
+                mock.patch.dict(os.environ, ENV), \
+                mock.patch("src.facebook.requests.post",
+                           return_value=FakeResponse(403, {"error": {
+                               "message": "Requires "
+                               "pages_manage_metadata"}})):
+            self.assertFalse(facebook.actualizar_presentacion(
+                24.4, 0, base_dir=base))
+
+    def test_presentacion_sin_secretos_no_llama(self):
+        with mock.patch.dict(os.environ, {}, clear=True), \
+                mock.patch("src.facebook.requests.post") as post:
+            self.assertFalse(facebook.actualizar_presentacion(24.4, 0))
+            post.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
