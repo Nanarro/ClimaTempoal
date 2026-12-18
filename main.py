@@ -49,6 +49,7 @@ from src.grafica_navidad import (
 from src.panorama_semanal import generar_panorama_semanal
 from src.tarjeta import generar_tarjeta_diaria
 from src.telegram_bot import enviar_mensaje_telegram, enviar_foto_telegram, validar_configuracion_telegram
+from src.vigilancia import detectar_rio, obtener_datos_rio
 from src.utils import logger, obtener_hora_mexico
 
 def ejecutar_cumple_ariz():
@@ -210,12 +211,29 @@ def main():
             logger.warning(f"⚠️  Explicación no disponible ({e})")
             explicacion_alertas = None
 
+    # 3c. Río Tempoal / inundación (best-effort: GloFAS vía
+    # Open-Meteo Flood; si falla, el reporte sigue igual). El
+    # caption público lo menciona en palabras simples y el dato
+    # técnico (caudal) va solo en el ejecutivo de Protección Civil.
+    eventos_rio = []
+    try:
+        datos_rio = obtener_datos_rio()
+        eventos_rio = detectar_rio(
+            datos_rio, datos, ahora=obtener_hora_mexico())
+        if eventos_rio:
+            logger.warning(
+                f"🌊 Río/inundación: {eventos_rio[0]['titulo']}")
+    except Exception as e:
+        logger.warning(f"⚠️  Sin datos del río ({e}), se sigue igual")
+        eventos_rio = []
+
     # 4. Generar mensaje
     logger.info("\n📋 PASO 4: Generando reporte...")
     mensaje = generar_mensaje_completo(datos, alertas, eventos,
                                         ensemble=ensemble,
                                         semana_narrativa=semana_narrativa,
-                                        explicacion_alertas=explicacion_alertas)
+                                        explicacion_alertas=explicacion_alertas,
+                                        eventos_rio=eventos_rio)
     
     if not mensaje:
         logger.error("❌ Error generando mensaje")
@@ -247,7 +265,8 @@ def main():
             # tarjeta (mezclada con las viñetas); si Gemini falló,
             # el caption queda solo con las viñetas, como siempre.
             caption_tarjeta = generar_caption_tarjeta(
-                datos, ensemble=ensemble, narrativa_dia=narrativa_dia)
+                datos, ensemble=ensemble, narrativa_dia=narrativa_dia,
+                eventos_rio=eventos_rio)
         else:
             logger.warning("⚠️  No se pudo generar la tarjeta, se enviará solo texto")
     except Exception as e:
@@ -353,7 +372,8 @@ def main():
         if not enviar_foto_telegram(ruta_navidad, caption_navidad):
             logger.warning("⚠️  No se pudo enviar la gráfica de Navidad")
     if ruta_panorama:
-        caption_panorama = generar_caption_panorama(datos_panorama)
+        caption_panorama = generar_caption_panorama(
+            datos_panorama, eventos_rio=eventos_rio)
         if not enviar_foto_telegram(ruta_panorama, caption_panorama):
             logger.warning("⚠️  No se pudo enviar el panorama semanal")
     exito = enviar_mensaje_telegram(mensaje, max_reintentos=3)
