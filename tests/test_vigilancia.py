@@ -122,3 +122,170 @@ class TestRioYCalor(unittest.TestCase):
               if e["tipo"] == "calor_extremo"]
         self.assertTrue(ev and ev[0]["severidad"] == 3)
         self.assertIn("golpe de calor", ev[0]["preparar"])
+
+
+class TestRioPicoYPluvial(unittest.TestCase):
+    """Pico de la ventana, semántica pluvial y superficies."""
+
+    def setUp(self):
+        self.ahora = datetime(2026, 12, 14, 10, 0, tzinfo=TZ)
+        self.tranquilo = datos_base(
+            tmax=(28, 28, 29, 28), tmin=(19, 19, 20, 19),
+            lluvia_mm=(0, 0, 0, 0), lluvia_prob=(0, 0, 0, 0),
+            rafagas=(12, 12, 12, 12), codigo=(1, 1, 1, 1))
+
+    def rio_serie(self, caudales):
+        fechas = ["2026-12-14", "2026-12-15", "2026-12-16",
+                  "2026-12-17"][:len(caudales)]
+        return {"daily": {"time": fechas,
+                          "river_discharge": list(caudales)}}
+
+    def test_avisa_por_el_pico_no_por_el_primer_dia(self):
+        from src.vigilancia import detectar_rio
+        # Hoy rebasa leve (sev1) y pasado mañana viene la avenida
+        # mayor (sev3): un solo evento, ya con severidad del pico.
+        ev = detectar_rio(self.rio_serie([320, 400, 700, 500]),
+                          self.tranquilo, self.ahora)
+        self.assertEqual(len(ev), 1)
+        self.assertEqual(ev[0]["severidad"], 3)
+        self.assertEqual(ev[0]["id"], "rio_crecido:2026-12-16")
+        self.assertEqual(ev[0]["fecha"], "2026-12-16")
+        self.assertIn("avenida mayor", ev[0]["titulo"])
+        self.assertIn("pasado mañana", ev[0]["titulo"])
+        self.assertIn("ya viene crecido hoy", ev[0]["detalle"])
+        self.assertIn("punto más alto se espera pasado mañana",
+                      ev[0]["detalle"])
+        self.assertIn("700 m3/s", ev[0]["detalle_tecnico"])
+        self.assertIn("2026-12-14", ev[0]["detalle_tecnico"])
+
+    def test_pico_futuro_dice_cuando_empieza_y_cuando_es_el_pico(self):
+        from src.vigilancia import detectar_rio
+        ev = detectar_rio(self.rio_serie([100, 320, 700]),
+                          self.tranquilo, self.ahora)
+        self.assertEqual(ev[0]["severidad"], 3)
+        self.assertIn("empezará a crecer mañana", ev[0]["detalle"])
+        self.assertIn("punto más alto se espera pasado mañana",
+                      ev[0]["detalle"])
+
+    def test_anti_spam_no_tapa_el_pico_ni_repite(self):
+        import tempfile
+        from src.vigilancia import revisar_alertas
+        rio = self.rio_serie([320, 400, 700, 500])
+        with tempfile.TemporaryDirectory() as tmp:
+            primera = revisar_alertas(
+                base_dir=tmp, ahora=self.ahora, enviar=False,
+                datos=self.tranquilo, datos_rio=rio)
+            rio_1 = [e for e in primera if e["tipo"] == "rio_crecido"]
+            self.assertEqual(len(rio_1), 1)
+            self.assertEqual(rio_1[0]["severidad"], 3)
+            segunda = revisar_alertas(
+                base_dir=tmp, ahora=self.ahora, enviar=False,
+                datos=self.tranquilo, datos_rio=rio)
+            self.assertEqual(
+                [e for e in segunda if e["tipo"] == "rio_crecido"], [])
+            # El JSON público de la web no lleva el dato técnico.
+            import json
+            from pathlib import Path
+            texto = (Path(tmp) / "docs" / "data"
+                     / "alerta-actual.json").read_text(encoding="utf-8")
+            self.assertNotIn("detalle_tecnico", texto)
+            self.assertNotIn("m3/s", texto)
+            self.assertIn("rio_crecido",
+                          json.loads(texto)["eventos"][0]["tipo"])
+
+    def test_pluvial_pronosticado_no_dice_que_ya_llovio(self):
+        from src.vigilancia import detectar_rio
+        # precipitation_sum[1:4] con past_days=1 es hoy+mañana+pasado
+        # mañana: pronóstico, no lluvia pasada.
+        d = datos_base(lluvia_mm=(0, 50, 50, 50))
+        ev = detectar_rio(self.rio_serie([100]), d, self.ahora)
+        self.assertEqual(ev[0]["tipo"], "inundacion_pluvial")
+        self.assertTrue(ev[0]["detalle"].startswith(
+            "Viene mucha lluvia en pocos días"))
+        self.assertNotIn("Ha llovido", ev[0]["detalle"])
+        self.assertIn("pronosticada hoy+2 días 150 mm",
+                      ev[0]["detalle_tecnico"])
+        self.assertIn("ayer 0 mm", ev[0]["detalle_tecnico"])
+
+    def test_pluvial_ya_cayo_entre_ayer_y_hoy(self):
+        from src.vigilancia import detectar_rio
+        d = datos_base(lluvia_mm=(80, 50, 0, 0))
+        ev = detectar_rio(self.rio_serie([100]), d, self.ahora)
+        self.assertEqual(ev[0]["tipo"], "inundacion_pluvial")
+        self.assertIn("Ya llovió mucho entre ayer y hoy",
+                      ev[0]["detalle"])
+        self.assertIn("ayer 80 mm", ev[0]["detalle_tecnico"])
+
+    def test_aviso_publico_sin_tecnicismos_en_todos_los_eventos(self):
+        from src.vigilancia import detectar_rio
+        eventos = []
+        eventos += detectar_eventos(datos_base(), self.ahora)
+        eventos += detectar_eventos(datos_base(
+            tmax=(30, 41, 40, 30), tmin=(20, 24, 24, 20),
+            lluvia_mm=(0, 0, 0, 0), lluvia_prob=(0, 0, 0, 0),
+            rafagas=(10, 10, 10, 10), codigo=(1, 1, 1, 1)), self.ahora)
+        eventos += detectar_eventos(datos_base(
+            tmax=(28, 28, 28, 28), tmin=(19, 5, 5, 19),
+            lluvia_mm=(0, 40, 0, 0), lluvia_prob=(0, 100, 0, 0),
+            rafagas=(10, 10, 10, 10), codigo=(1, 95, 2, 1)),
+            self.ahora,
+            {"2026-12-15": {"lluvia_prob": 10, "tmax": 28}})
+        eventos += detectar_rio(self.rio_serie([320, 700]),
+                                self.tranquilo, self.ahora)
+        texto = formatear_aviso(eventos, self.ahora)
+        for prohibido in (" mm", "%", "sensación", "km/h", "m3/s",
+                          "caudal", "lectura de la IA", "Índice UV"):
+            self.assertNotIn(prohibido, texto)
+
+    def test_publicar_alerta_actual_quita_detalle_tecnico(self):
+        import tempfile
+        from pathlib import Path
+        from src.vigilancia import detectar_rio, publicar_alerta_actual
+        ev = detectar_rio(self.rio_serie([700]), self.tranquilo,
+                          self.ahora)
+        with tempfile.TemporaryDirectory() as tmp:
+            publicar_alerta_actual(ev, self.ahora, base_dir=tmp)
+            texto = (Path(tmp) / "docs" / "data"
+                     / "alerta-actual.json").read_text(encoding="utf-8")
+        self.assertNotIn("detalle_tecnico", texto)
+        self.assertNotIn("m3/s", texto)
+        self.assertIn("Río Tempoal", texto)
+
+    def test_caption_y_ejecutivo_diarios_con_rio(self):
+        from src.formato import (generar_caption_panorama,
+                                 generar_caption_tarjeta,
+                                 generar_mensaje_completo)
+        from src.vigilancia import detectar_rio
+        ev = detectar_rio(self.rio_serie([320, 700]),
+                          self.tranquilo, self.ahora)
+        caption = generar_caption_tarjeta(
+            datos_base(), narrativa_dia="x" * 900, eventos_rio=ev)
+        self.assertIn("río", caption.lower())
+        self.assertNotIn("m3/s", caption)
+        self.assertLessEqual(len(caption), 1000)
+        ejecutivo = generar_mensaje_completo(
+            datos_base(), [], [], eventos_rio=ev)
+        self.assertIn("RÍO TEMPOAL E INUNDACIÓN", ejecutivo)
+        self.assertIn("700 m3/s", ejecutivo)
+        sin_rio = generar_mensaje_completo(datos_base(), [], [])
+        self.assertNotIn("RÍO TEMPOAL E INUNDACIÓN", sin_rio)
+        panorama = generar_caption_panorama(None, eventos_rio=ev)
+        self.assertIn("río", panorama.lower())
+        self.assertNotIn("m3/s", panorama)
+
+    def test_calor_extremo_diario_desde_38_y_golpe_desde_40(self):
+        from src.alertas import analizar_riesgos_climaticos
+        daily = {
+            "time": ["2026-12-14", "2026-12-15"],
+            "temperature_2m_max": [30, 38],
+            "temperature_2m_min": [20, 22],
+            "wind_direction_10m_dominant": [90, 90],
+            "wind_gusts_10m_max": [10, 10],
+            "precipitation_sum": [0, 0],
+            "uv_index_max": [5, 5],
+        }
+        self.assertTrue(any("CALOR EXTREMO" in a
+                            for a in analizar_riesgos_climaticos(daily)))
+        daily["temperature_2m_max"] = [30, 40]
+        self.assertTrue(any("golpe de calor" in a
+                            for a in analizar_riesgos_climaticos(daily)))
