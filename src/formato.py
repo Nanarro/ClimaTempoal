@@ -173,9 +173,23 @@ def generar_estadisticas_semana(daily):
         logger.error(f"Error generando estadísticas: {e}")
         return ""
 
+def linea_publica_rio(eventos_rio):
+    """Aviso del río/inundación en palabras simples para el caption
+    público (sin caudal, mm ni tecnicismos), o None si no hay."""
+    if not eventos_rio:
+        return None
+    ev = max(eventos_rio, key=lambda e: e.get('severidad', 1))
+    titulo = str(ev.get('titulo') or '').strip()
+    if not titulo:
+        return None
+    return (f"🌊 <b>Ojo:</b> {titulo[0].lower()}{titulo[1:]}. "
+            "No cruzar vados ni caminos inundados; zonas bajas "
+            "atentas a Protección Civil.")
+
+
 def generar_mensaje_completo(data, alertas, eventos_especiales,
                             ensemble=None, semana_narrativa=None,
-                            explicacion_alertas=None):
+                            explicacion_alertas=None, eventos_rio=None):
     """
     Genera el mensaje completo formateado para Telegram.
 
@@ -209,6 +223,13 @@ def generar_mensaje_completo(data, alertas, eventos_especiales,
     explicación va dentro de la sección de alertas, justo después de
     las líneas de alerta (solo cuando hay alertas). Sin ellos, el
     mensaje queda exactamente como antes.
+
+    Con `eventos_rio` (de vigilancia.detectar_rio), este texto —el
+    ejecutivo de Protección Civil, no el caption público— trae la
+    sección del río con su detalle técnico (caudal GloFAS en m3/s y
+    lluvia acumulada). Es la ruta por la que el dato técnico llega a
+    Protección Civil: nunca va al caption, al aviso público ni al
+    JSON público de la web.
     """
     try:
         current = data.get('current') or {}
@@ -336,6 +357,19 @@ def generar_mensaje_completo(data, alertas, eventos_especiales,
         else:
             msg += "\n✅ <b>Sin alertas meteorológicas</b>\n"
 
+        # Río Tempoal / inundación: dato técnico solo en este
+        # ejecutivo de Protección Civil.
+        if eventos_rio:
+            msg += "\n🌊 <b>RÍO TEMPOAL E INUNDACIÓN "
+            msg += "(Protección Civil):</b>\n\n"
+            for ev in eventos_rio:
+                msg += f"<b>{ev.get('titulo', '')}.</b> "
+                msg += f"{ev.get('detalle', '')}\n"
+                if ev.get('detalle_tecnico'):
+                    msg += f"   📐 {ev['detalle_tecnico']}\n"
+                msg += f"   👉 {ev.get('preparar', '')}\n\n"
+            msg += "━━━━━━━━━━━━━━━━━━━━\n"
+
         msg += "\n━━━━━━━━━━━━━━━━━━━━\n"
 
         # Estadísticas
@@ -347,6 +381,7 @@ def generar_mensaje_completo(data, alertas, eventos_especiales,
             msg += " · Ensemble ECMWF"
         msg += "</i>\n"
         msg += "🛡️ <i>Protección Civil Tempoal</i>"
+
         return msg
 
     except Exception as e:
@@ -809,7 +844,8 @@ def generar_conclusiones_bloques(datos, ensemble=None):
         return []
 
 
-def generar_caption_tarjeta(datos, ensemble=None, narrativa_dia=None):
+def generar_caption_tarjeta(datos, ensemble=None, narrativa_dia=None,
+                            eventos_rio=None):
     """
     Caption corto para la foto de la tarjeta (límite de Telegram: 1024
     caracteres). Incluye la fecha, la interpretación diaria de Gemini
@@ -830,6 +866,12 @@ def generar_caption_tarjeta(datos, ensemble=None, narrativa_dia=None):
         if narrativa:
             lineas.append(narrativa)
             lineas.append("")
+        # Río crecido/inundación en palabras simples: va antes de
+        # las viñetas y sobrevive al recorte por límite de Telegram.
+        linea_rio = linea_publica_rio(eventos_rio)
+        if linea_rio:
+            lineas.append(linea_rio)
+            lineas.append("")
         viñetas = generar_conclusiones_bloques(datos, ensemble=ensemble)
         lineas.extend(viñetas)
         caption = "\n".join(lineas)
@@ -840,6 +882,8 @@ def generar_caption_tarjeta(datos, ensemble=None, narrativa_dia=None):
         base = [lineas[0], ""]
         if narrativa:
             base.extend([narrativa, ""])
+        if linea_rio:
+            base.extend([linea_rio, ""])
         recortado = list(base)
         for viñeta in viñetas:
             if len("\n".join(recortado + [viñeta])) > 1000:
@@ -848,10 +892,12 @@ def generar_caption_tarjeta(datos, ensemble=None, narrativa_dia=None):
         caption = "\n".join(recortado)
         if len(caption) <= 1000:
             return caption
-        # Último recurso: la narrativa sola ya pasa el límite.
-        espacio = 1000 - len("\n".join([lineas[0], "", "…"]))
-        texto = narrativa[:espacio].rsplit(" ", 1)[0].strip() + "…"
-        return "\n".join([lineas[0], "", texto])
+        # Último recurso: la narrativa sola ya pasa el límite. La
+        # línea del río se conserva y se recorta la narrativa.
+        cola = ["", linea_rio] if linea_rio else []
+        espacio = 1000 - len("\n".join([lineas[0], "", "…"] + cola))
+        texto = narrativa[:max(espacio, 0)].rsplit(" ", 1)[0].strip() + "…"
+        return "\n".join([lineas[0], "", texto] + cola)
     except Exception as e:
         logger.error(f"Error generando caption de tarjeta: {e}")
         return "📅 <b>PRONÓSTICO DEL DÍA — TEMPOAL</b>"
@@ -916,7 +962,7 @@ def generar_caption_navidad(distribucion, interpretacion=None, hoy=None):
 
 # Caption del panorama semanal (mismo límite de Telegram: 1024
 # caracteres; aquí se usa 1000 como margen, como los otros).
-def generar_caption_panorama(datos_panorama, hoy=None):
+def generar_caption_panorama(datos_panorama, hoy=None, eventos_rio=None):
     """
     Caption corto para la foto del panorama semanal: rango de fechas
     y los 3 datos que más importan (máxima más alta, mínima más
@@ -931,6 +977,10 @@ def generar_caption_panorama(datos_panorama, hoy=None):
     try:
         dias = (datos_panorama or {}).get('dias') or []
         if not dias:
+            linea_rio = linea_publica_rio(eventos_rio)
+            if linea_rio:
+                return base + " " + linea_rio.replace(
+                    "<b>", "").replace("</b>", "")
             return base
 
         def _dia_txt(fecha):
@@ -959,6 +1009,11 @@ def generar_caption_panorama(datos_panorama, hoy=None):
         caption = base
         if rango:
             caption += f" {rango}."
+        linea_rio = linea_publica_rio(eventos_rio)
+        if linea_rio:
+            # Sin HTML de caption de tarjeta: aquí va como frase.
+            caption += " " + linea_rio.replace("<b>", "").replace(
+                "</b>", "")
         con_max = [d for d in dias if d.get('max') is not None]
         con_min = [d for d in dias if d.get('min') is not None]
         con_lluvia = [d for d in dias

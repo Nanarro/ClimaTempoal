@@ -100,15 +100,19 @@ def analizar_riesgos_climaticos(daily):
                         f"   ☂️ No olvides paraguas"
                     )
                 
-                # 🔥 CALOR EXTREMO
-                if maxs[i+1] > 38:
+                # 🔥 CALOR EXTREMO (mismo umbral que la vigilancia
+                # horaria: máxima >= 38; golpe de calor desde 40)
+                if maxs[i+1] >= 38:
                     nivel_uv = uv_index[i+1] if i+1 < len(uv_index) else 0
                     mensajes_alerta.append(
                         f"🔥 <b>{fecha_txt}: CALOR EXTREMO</b>\n"
                         f"   🌡️ Máxima: {round(maxs[i+1])}°C\n"
                         f"   ☀️ Índice UV: {round(nivel_uv)}\n"
                         f"   💧 Hidrátate constantemente\n"
-                        f"   ⚠️ Evita sol 11:00-16:00"
+                        + ("   🆘 Riesgo de golpe de calor: sombra, "
+                           "agua y nada de esfuerzo al mediodía\n"
+                           if maxs[i+1] >= 40 else "")
+                        + f"   ⚠️ Evita sol 11:00-16:00"
                     )
                 elif maxs[i+1] > 35:
                     mensajes_alerta.append(
