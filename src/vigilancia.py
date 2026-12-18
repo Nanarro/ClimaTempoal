@@ -591,11 +591,22 @@ def revisar_alertas(base_dir=None, ahora=None, enviar=True, datos=None,
             diagnostico, nombre_ia = diagnosticar_con_ia(
                 a_enviar, datos, corroboracion
             )
-            ok = enviar_mensaje_telegram(
-                formatear_aviso(
-                    a_enviar, ahora, diagnostico, nombre_ia, corroboracion
-                )
+            texto_aviso = formatear_aviso(
+                a_enviar, ahora, diagnostico, nombre_ia, corroboracion
             )
+            ok = enviar_mensaje_telegram(texto_aviso)
+            # Facebook (opcional, best-effort): el mismo aviso público
+            # en la página; sin secretos se omite y un fallo ahí nunca
+            # afecta el aviso de Telegram ni el anti-spam.
+            if ok:
+                try:
+                    from .facebook import publicar_aviso
+                    clave = "aviso:" + ",".join(
+                        sorted(ev["id"] for ev in a_enviar))
+                    publicar_aviso(texto_aviso, clave=clave,
+                                   base_dir=base_dir)
+                except Exception as e:
+                    logger.warning(f"⚠️  Facebook no disponible ({e})")
         if ok:
             enviados = a_enviar
             for ev in a_enviar:
