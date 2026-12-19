@@ -14,7 +14,10 @@ Cada día/aviso tiene su propia subpágina (compartir/2026-12-19/,
 compartir/aviso-xxxx/) para que WhatsApp no reuse la vista previa
 cacheada de ayer y para que un enlace viejo siga llevando a su
 publicación, no a la más reciente. La raíz compartir/ siempre
-apunta a lo último publicado.
+apunta a la tarjeta diaria más actual (su imagen, su texto y su
+publicación de Facebook de ese mismo día); al día siguiente la
+tarjeta nueva la reemplaza sola. Los avisos urgentes NO pisan la
+raíz: solo generan su subpágina.
 
 Todo es best-effort: si generar la página falla, se registra una
 advertencia y nunca se afecta Telegram ni Facebook.
@@ -92,11 +95,23 @@ def _descripcion(texto, limite=180):
                      "Tempoal, Veracruz.")
 
 
+def _fecha_en_raiz(carpeta):
+    try:
+        texto = (carpeta / "index.html").read_text(encoding="utf-8")
+    except OSError:
+        return None
+    m = re.search(r'name="compartir-fecha" content="(\d{4}-\d{2}-\d{2})"', texto)
+    return m.group(1) if m else None
+
+
 def generar_pagina_compartir(titulo, descripcion, url_imagen,
-                             url_destino, base_dir=None, subruta=None):
-    """Escribe docs/compartir/index.html (lo último) y, si hay
-    subruta, también docs/compartir/<subruta>/index.html para que
-    ese enlace quede fijo en su publicación. Ruta raíz o None."""
+                             url_destino, base_dir=None, subruta=None,
+                             actualizar_raiz=True, fecha=None):
+    """Escribe la subpágina docs/compartir/<subruta>/ y, solo si
+    actualizar_raiz (tarjeta diaria), también la raíz
+    docs/compartir/index.html con esa misma tarjeta/texto/permalink.
+    Una fecha vieja nunca degrada una raíz más nueva. Devuelve la
+    ruta escrita (raíz si se actualizó, si no la subpágina) o None."""
     try:
         base = (Path(base_dir) if base_dir
                 else Path(__file__).resolve().parent.parent)
@@ -108,7 +123,12 @@ def generar_pagina_compartir(titulo, descripcion, url_imagen,
         destino = url_destino or PAGINA_FACEBOOK
         destino_e = html.escape(destino, quote=True)
         destino_js = json.dumps(destino)
-        pagina = f"""<!doctype html>
+        seguro = _subruta_segura(subruta)
+        url_pagina = enlace_compartir(seguro)
+        fecha_meta = (f'  <meta name="compartir-fecha" content="{fecha}">\n'
+                      if fecha else "")
+        def _pagina(url_og):
+            return f"""<!doctype html>
 <html lang="es-419">
 <head>
   <meta charset="utf-8">
@@ -119,7 +139,8 @@ def generar_pagina_compartir(titulo, descripcion, url_imagen,
   <meta property="og:site_name" content="ClimaTempoal">
   <meta property="og:title" content="{titulo_e}">
   <meta property="og:description" content="{descripcion_e}">
-  <meta property="og:url" content="{URL_COMPARTIR}">
+  <meta property="og:url" content="__URL_OG__">
+{fecha_meta}
   <meta property="og:image" content="{imagen_e}">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="{titulo_e}">
@@ -133,41 +154,81 @@ def generar_pagina_compartir(titulo, descripcion, url_imagen,
   <p><a href="{SITIO_WEB}">Ver el clima de Tempoal en la web</a></p>
 </body>
 </html>
-"""
-        ruta = carpeta / "index.html"
-        ruta.write_text(pagina, encoding="utf-8")
-        seguro = _subruta_segura(subruta)
+""".replace("__URL_OG__", html.escape(url_og, quote=True))
+        escrita = None
         if seguro:
             subcarpeta = carpeta / seguro
             subcarpeta.mkdir(parents=True, exist_ok=True)
-            (subcarpeta / "index.html").write_text(
-                pagina, encoding="utf-8")
+            escrita = subcarpeta / "index.html"
+            escrita.write_text(_pagina(url_pagina), encoding="utf-8")
+        if actualizar_raiz:
+            fecha_raiz = _fecha_en_raiz(carpeta)
+            if fecha and fecha_raiz and fecha < fecha_raiz:
+                logger.info("🔗 Compartir: raíz conserva la tarjeta "
+                            f"más nueva ({fecha_raiz})")
+            else:
+                ruta = carpeta / "index.html"
+                ruta.write_text(_pagina(URL_COMPARTIR), encoding="utf-8")
+                escrita = ruta
         logger.info("🔗 Página para compartir actualizada")
-        return ruta
+        return escrita
     except OSError as e:
         logger.warning(f"⚠️  Compartir: no se generó la página ({e})")
         return None
 
 
+def _tarjeta_archivada(base_dir, fecha):
+    """Entrada del historial (docs/archive/cards.json): la de esa
+    fecha o, si no, la más reciente. None si no hay historial."""
+    base = (Path(base_dir) if base_dir
+            else Path(__file__).resolve().parent.parent)
+    try:
+        datos = json.loads((base / "docs" / "archive" /
+                            "cards.json").read_text(encoding="utf-8"))
+        tarjetas = [t for t in datos.get("cards", [])
+                    if isinstance(t, dict) and t.get("file")]
+    except (OSError, ValueError, AttributeError):
+        return None
+    if not tarjetas:
+        return None
+    tarjetas.sort(key=lambda t: str(t.get("sent_at") or
+                                    t.get("date") or ""), reverse=True)
+    for t in tarjetas:
+        if fecha and str(t.get("date")) == str(fecha):
+            return t
+    return tarjetas[0]
+
+
 def actualizar_compartir_tarjeta(post_id, caption, entrada_archivo=None,
                                  base_dir=None, fecha=None):
-    """Vista previa de la tarjeta diaria con su imagen archivada."""
-    url_imagen = IMAGEN_DEFECTO
-    if entrada_archivo and entrada_archivo.get("file"):
-        url_imagen = SITIO_WEB + entrada_archivo["file"]
+    """Raíz compartir/ + subpágina del día: og:image con la tarjeta
+    archivada de ese día, og:title/description con su texto y
+    redirección a su publicación de Facebook. La tarjeta de mañana
+    reemplaza la raíz sola en su corrida."""
+    if not (entrada_archivo and entrada_archivo.get("file")):
+        entrada_archivo = _tarjeta_archivada(base_dir, fecha)
+    url_imagen = (SITIO_WEB + entrada_archivo["file"]
+                  if entrada_archivo and entrada_archivo.get("file")
+                  else IMAGEN_DEFECTO)
+    titulo = "ClimaTempoal · El clima de hoy en Tempoal"
+    if fecha:
+        titulo += f" · {fecha}"
     return generar_pagina_compartir(
-        "ClimaTempoal · El clima de hoy en Tempoal",
+        titulo,
         _descripcion(caption),
         url_imagen,
         permalink_desde_id(post_id),
         base_dir=base_dir,
         subruta=fecha,
+        actualizar_raiz=True,
+        fecha=str(fecha) if fecha else None,
     )
 
 
 def actualizar_compartir_aviso(post_id, mensaje, base_dir=None,
                                clave=None):
-    """Vista previa de un aviso urgente (imagen del banner)."""
+    """Vista previa de un aviso urgente (banner), solo su subpágina:
+    la raíz compartir/ queda siempre con la tarjeta diaria."""
     return generar_pagina_compartir(
         "ClimaTempoal · Aviso de clima para Tempoal",
         _descripcion(mensaje),
@@ -175,4 +236,5 @@ def actualizar_compartir_aviso(post_id, mensaje, base_dir=None,
         permalink_desde_id(post_id),
         base_dir=base_dir,
         subruta=sufijo_aviso(clave, mensaje),
+        actualizar_raiz=False,
     )

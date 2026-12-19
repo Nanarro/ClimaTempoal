@@ -136,10 +136,25 @@ def ya_publicado(clave, texto, base_dir=None):
         estado = json.loads(ruta.read_text(encoding="utf-8"))
     except (ValueError, OSError):
         return False
-    return estado.get(clave) == _huella(texto)
+    guardado = estado.get(clave)
+    if isinstance(guardado, dict):
+        guardado = guardado.get("huella")
+    return guardado == _huella(texto)
 
 
-def registrar_publicado(clave, texto, base_dir=None):
+def post_id_publicado(clave, base_dir=None):
+    """Id guardado de una publicación ya hecha (para enlazarla
+    desde compartir/ aunque esta corrida sea un duplicado)."""
+    ruta = _ruta_estado(base_dir)
+    try:
+        estado = json.loads(ruta.read_text(encoding="utf-8"))
+    except (ValueError, OSError):
+        return None
+    guardado = estado.get(clave)
+    return guardado.get("post_id") if isinstance(guardado, dict) else None
+
+
+def registrar_publicado(clave, texto, base_dir=None, post_id=None):
     ruta = _ruta_estado(base_dir)
     estado = {}
     if ruta.exists():
@@ -147,7 +162,7 @@ def registrar_publicado(clave, texto, base_dir=None):
             estado = json.loads(ruta.read_text(encoding="utf-8"))
         except (ValueError, OSError):
             estado = {}
-    estado[clave] = _huella(texto)
+    estado[clave] = {"huella": _huella(texto), "post_id": post_id}
     ruta.parent.mkdir(parents=True, exist_ok=True)
     ruta.write_text(json.dumps(estado, ensure_ascii=False, indent=1),
                     encoding="utf-8")
@@ -164,11 +179,13 @@ def publicar_tarjeta_diaria(ruta_tarjeta, caption, fecha, base_dir=None):
     clave = f"tarjeta:{fecha}"
     if ya_publicado(clave, caption, base_dir):
         logger.info("   Facebook: tarjeta de hoy ya publicada, se omite")
-        return False
+        # Devuelve el id ya publicado: compartir/ se refresca igual
+        # (raíz con la tarjeta de hoy) sin duplicar el post.
+        return post_id_publicado(clave, base_dir) or False
     post_id = publicar_foto(ruta_tarjeta, caption)
     if post_id:
         try:
-            registrar_publicado(clave, caption, base_dir)
+            registrar_publicado(clave, caption, base_dir, post_id=post_id)
         except OSError as e:
             logger.warning(f"⚠️  Facebook: no se guardó el estado ({e})")
         return post_id
@@ -190,7 +207,7 @@ def publicar_aviso(mensaje, clave=None, base_dir=None):
     if post_id:
         if clave:
             try:
-                registrar_publicado(clave, mensaje, base_dir)
+                registrar_publicado(clave, mensaje, base_dir, post_id=post_id)
             except OSError as e:
                 logger.warning(f"⚠️  Facebook: no se guardó el estado ({e})")
         return post_id
