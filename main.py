@@ -378,16 +378,19 @@ def main():
                 ruta_tarjeta, caption_tarjeta,
                 obtener_hora_mexico().date().isoformat(),
                 base_dir=os.path.dirname(os.path.abspath(__file__)))
-            if post_id:
-                # Página para compartir: og:image con la tarjeta
-                # archivada y redirección a esta publicación. El
-                # workflow la confirma junto con la tarjeta.
-                from src.compartir import actualizar_compartir_tarjeta
-                actualizar_compartir_tarjeta(
-                    post_id, caption_tarjeta,
-                    entrada_archivo=entrada_archivo,
-                    fecha=obtener_hora_mexico().date().isoformat(),
-                    base_dir=os.path.dirname(os.path.abspath(__file__)))
+            # Página para compartir SIEMPRE con la tarjeta de hoy:
+            # og:image con la tarjeta archivada y redirección a su
+            # publicación de Facebook. Si hoy ya se había publicado
+            # y el estado viejo no trae post_id (o Facebook falló),
+            # post_id es False y compartir/ apunta a la página:
+            # aceptable, pero nunca se republica para conseguirlo.
+            # El workflow la confirma junto con la tarjeta.
+            from src.compartir import actualizar_compartir_tarjeta
+            actualizar_compartir_tarjeta(
+                post_id or None, caption_tarjeta,
+                entrada_archivo=entrada_archivo,
+                fecha=obtener_hora_mexico().date().isoformat(),
+                base_dir=os.path.dirname(os.path.abspath(__file__)))
         except Exception as e:
             logger.warning(f"⚠️  Facebook no disponible ({e})")
     if ruta_navidad:
