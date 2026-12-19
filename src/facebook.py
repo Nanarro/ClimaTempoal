@@ -123,34 +123,62 @@ def _ruta_estado(base_dir=None):
     return base / "docs" / "data" / "facebook-estado.json"
 
 
+def _sin_enlace_compartir(texto):
+    """Texto sin la línea «📲 Compártelo: …».
+
+    Esa línea se agregó después: si entrara en la huella, el estado
+    guardado por corridas viejas (caption sin enlace) nunca
+    coincidiría con el caption nuevo y se republicaría lo mismo.
+    """
+    plano = texto_plano(texto)
+    plano = re.sub(r"(?m)^.*Compártelo:\s*\S+\s*$", "", plano)
+    return re.sub(r"\n{3,}", "\n\n", plano).strip()
+
+
 def _huella(texto):
-    return hashlib.sha256(texto_plano(texto).encode("utf-8")).hexdigest()
+    return hashlib.sha256(
+        _sin_enlace_compartir(texto).encode("utf-8")).hexdigest()
 
 
-def ya_publicado(clave, texto, base_dir=None):
-    """True si `clave` ya se publicó con este mismo texto."""
+def _leer_estado(base_dir=None):
     ruta = _ruta_estado(base_dir)
-    if not ruta.exists():
-        return False
     try:
         estado = json.loads(ruta.read_text(encoding="utf-8"))
     except (ValueError, OSError):
-        return False
-    guardado = estado.get(clave)
+        return {}
+    return estado if isinstance(estado, dict) else {}
+
+
+def ya_publicado(clave, texto, base_dir=None):
+    """True si `clave` ya se publicó con este mismo texto
+    (ignorando la línea del enlace para compartir)."""
+    guardado = _leer_estado(base_dir).get(clave)
     if isinstance(guardado, dict):
         guardado = guardado.get("huella")
-    return guardado == _huella(texto)
+    return bool(guardado) and guardado == _huella(texto)
+
+
+def ya_publicada_tarjeta(fecha, base_dir=None):
+    """True si la tarjeta de esa fecha ya salió en Facebook.
+
+    La tarjeta diaria es UNA por fecha: la huella es la fecha misma
+    (clave tarjeta:<fecha>), no el caption. El caption se redacta
+    distinto en cada corrida y ahora además lleva el enlace para
+    compartir, así que comparar texto republicaba la tarjeta del
+    día en cualquier reintento. Solo se registra en el estado tras
+    publicar con éxito, así que si la clave existe, ya salió:
+    nunca se duplica, traiga o no post_id el estado viejo.
+    """
+    guardado = _leer_estado(base_dir).get(f"tarjeta:{fecha}")
+    if isinstance(guardado, dict):
+        return bool(guardado.get("huella") or guardado.get("post_id"))
+    return bool(guardado)
 
 
 def post_id_publicado(clave, base_dir=None):
     """Id guardado de una publicación ya hecha (para enlazarla
     desde compartir/ aunque esta corrida sea un duplicado)."""
-    ruta = _ruta_estado(base_dir)
-    try:
-        estado = json.loads(ruta.read_text(encoding="utf-8"))
-    except (ValueError, OSError):
-        return None
-    guardado = estado.get(clave)
+    guardado = _leer_estado(base_dir).get(clave)
     return guardado.get("post_id") if isinstance(guardado, dict) else None
 
 
@@ -169,18 +197,23 @@ def registrar_publicado(clave, texto, base_dir=None, post_id=None):
 
 
 def publicar_tarjeta_diaria(ruta_tarjeta, caption, fecha, base_dir=None):
-    """Tarjeta diaria en Facebook, una sola vez por fecha+caption.
+    """Tarjeta diaria en Facebook, una sola vez por fecha.
 
     Devuelve el id de la publicación o False. El caption lleva el
-    enlace corto para compartir en WhatsApp con vista previa.
+    enlace corto para compartir en WhatsApp con vista previa. Si la
+    tarjeta de hoy ya salió (aunque el estado viejo no traiga
+    post_id y el caption nuevo sea otro o lleve el enlace), no se
+    republica jamás: se devuelve el id guardado, o False si no hay,
+    y compartir/ apunta a la página en vez de a la publicación.
     """
     from .compartir import texto_con_enlace
     caption = texto_con_enlace(caption or "", sufijo=fecha)
     clave = f"tarjeta:{fecha}"
-    if ya_publicado(clave, caption, base_dir):
+    if ya_publicada_tarjeta(fecha, base_dir):
         logger.info("   Facebook: tarjeta de hoy ya publicada, se omite")
-        # Devuelve el id ya publicado: compartir/ se refresca igual
-        # (raíz con la tarjeta de hoy) sin duplicar el post.
+        # Devuelve el id ya publicado si el estado lo trae:
+        # compartir/ se refresca igual (raíz con la tarjeta de hoy)
+        # sin duplicar el post. Sin id, compartir/ va a la página.
         return post_id_publicado(clave, base_dir) or False
     post_id = publicar_foto(ruta_tarjeta, caption)
     if post_id:
@@ -202,7 +235,7 @@ def publicar_aviso(mensaje, clave=None, base_dir=None):
     mensaje = texto_con_enlace(mensaje, sufijo=sufijo_aviso(clave, mensaje))
     if clave and ya_publicado(clave, mensaje, base_dir):
         logger.info("   Facebook: aviso ya publicado, se omite")
-        return False
+        return post_id_publicado(clave, base_dir) or False
     post_id = publicar_texto(mensaje)
     if post_id:
         if clave:

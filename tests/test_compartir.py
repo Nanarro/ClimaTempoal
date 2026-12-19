@@ -101,6 +101,37 @@ class TestPaginaCompartir(unittest.TestCase):
             self.assertEqual(raiz2, (base / "docs" / "compartir" /
                               "index.html").read_text(encoding="utf-8"))
 
+    def test_sin_post_id_raiz_hoy_apunta_a_la_pagina(self):
+        # Ya publicado hoy pero estado viejo sin post_id: la raíz
+        # igual sale con la tarjeta/texto de hoy y redirige a la
+        # página (aceptable), sin republicar para conseguir el id.
+        with tempfile.TemporaryDirectory() as tmp:
+            compartir.actualizar_compartir_tarjeta(
+                None, "Hoy soleado en Tempoal",
+                entrada_archivo={"file": "archive/cards/2026-12-19.jpg"},
+                base_dir=tmp, fecha="2026-12-19")
+            raiz = (Path(tmp) / "docs" / "compartir" /
+                    "index.html").read_text(encoding="utf-8")
+            self.assertIn("archive/cards/2026-12-19.jpg", raiz)
+            self.assertIn("Hoy soleado en Tempoal", raiz)
+            self.assertIn(compartir.PAGINA_FACEBOOK, raiz)
+
+    def test_sin_post_id_no_degrada_permalink_de_hoy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            compartir.actualizar_compartir_tarjeta(
+                "111_222", "Hoy soleado",
+                entrada_archivo={"file": "archive/cards/2026-12-19.jpg"},
+                base_dir=tmp, fecha="2026-12-19")
+            compartir.actualizar_compartir_tarjeta(
+                None, "Hoy soleado, texto refrescado",
+                entrada_archivo={"file": "archive/cards/2026-12-19.jpg"},
+                base_dir=tmp, fecha="2026-12-19")
+            raiz = (Path(tmp) / "docs" / "compartir" /
+                    "index.html").read_text(encoding="utf-8")
+            self.assertIn("https://www.facebook.com/111/posts/222/",
+                          raiz)
+            self.assertIn("texto refrescado", raiz)
+
     def test_aviso_imagen_defecto(self):
         with tempfile.TemporaryDirectory() as tmp:
             ruta = compartir.actualizar_compartir_aviso(

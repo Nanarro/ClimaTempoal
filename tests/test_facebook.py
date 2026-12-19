@@ -84,6 +84,73 @@ class TestFacebook(unittest.TestCase):
                 img.name, "Caption de hoy", "2026-12-18", base_dir=base), "1")
             self.assertEqual(post.call_count, 1)
 
+    def _escribir_estado(self, base, estado):
+        import json
+        ruta = Path(base) / "docs" / "data" / "facebook-estado.json"
+        ruta.parent.mkdir(parents=True, exist_ok=True)
+        ruta.write_text(json.dumps(estado), encoding="utf-8")
+
+    def test_tarjeta_estado_viejo_sin_post_id_no_republica(self):
+        # Bug 2026-12-19: el estado viejo guardó la huella del
+        # caption SIN enlace para compartir y sin post_id; la
+        # corrida nueva (caption redactado distinto y con enlace)
+        # republicó la tarjeta. Una tarjeta por fecha: nunca otra.
+        with tempfile.TemporaryDirectory() as base, \
+                tempfile.NamedTemporaryFile(suffix=".png") as img, \
+                mock.patch.dict(os.environ, ENV), \
+                mock.patch("src.facebook.requests.post") as post:
+            self._escribir_estado(base, {"tarjeta:2026-12-19": {
+                "huella": facebook._huella("Caption de las 06:00"),
+                "post_id": None}})
+            self.assertFalse(facebook.publicar_tarjeta_diaria(
+                img.name, "Caption redactado distinto",
+                "2026-12-19", base_dir=base))
+            post.assert_not_called()
+
+    def test_tarjeta_estado_legado_solo_huella_no_republica(self):
+        with tempfile.TemporaryDirectory() as base, \
+                tempfile.NamedTemporaryFile(suffix=".png") as img, \
+                mock.patch.dict(os.environ, ENV), \
+                mock.patch("src.facebook.requests.post") as post:
+            self._escribir_estado(
+                base, {"tarjeta:2026-12-19": "huella-vieja"})
+            self.assertFalse(facebook.publicar_tarjeta_diaria(
+                img.name, "Otro caption", "2026-12-19", base_dir=base))
+            post.assert_not_called()
+
+    def test_tarjeta_dia_siguiente_si_publica(self):
+        with tempfile.TemporaryDirectory() as base, \
+                tempfile.NamedTemporaryFile(suffix=".png") as img, \
+                mock.patch.dict(os.environ, ENV), \
+                mock.patch("src.facebook.requests.post",
+                           return_value=FakeResponse(
+                               200, {"post_id": "123_999"})) as post:
+            self._escribir_estado(base, {"tarjeta:2026-12-19": {
+                "huella": "x", "post_id": None}})
+            self.assertEqual(facebook.publicar_tarjeta_diaria(
+                img.name, "Caption de mañana", "2026-12-20",
+                base_dir=base), "123_999")
+            self.assertEqual(post.call_count, 1)
+
+    def test_huella_ignora_enlace_compartir(self):
+        self.assertEqual(
+            facebook._huella("Hola Tempoal"),
+            facebook._huella(
+                "Hola Tempoal\n\n📲 Compártelo: https://nanarro."
+                "github.io/ClimaTempoal/compartir/2026-12-19/"))
+
+    def test_aviso_estado_viejo_sin_enlace_no_republica(self):
+        with tempfile.TemporaryDirectory() as base, \
+                mock.patch.dict(os.environ, ENV), \
+                mock.patch("src.facebook.requests.post") as post:
+            facebook.registrar_publicado(
+                "aviso:lluvia:2026-12-19", "Lluvia fuerte",
+                base_dir=base, post_id="123_555")
+            self.assertEqual(facebook.publicar_aviso(
+                "Lluvia fuerte", clave="aviso:lluvia:2026-12-19",
+                base_dir=base), "123_555")
+            post.assert_not_called()
+
     def test_anti_duplicados_aviso(self):
         with tempfile.TemporaryDirectory() as base, \
                 mock.patch.dict(os.environ, ENV), \
@@ -91,8 +158,10 @@ class TestFacebook(unittest.TestCase):
                            return_value=FakeResponse(200, {"id": "1"})) as post:
             self.assertTrue(facebook.publicar_aviso(
                 "Aviso", clave="aviso:lluvia:2026-12-18", base_dir=base))
-            self.assertFalse(facebook.publicar_aviso(
-                "Aviso", clave="aviso:lluvia:2026-12-18", base_dir=base))
+            # Duplicado: no republica y devuelve el id ya publicado.
+            self.assertEqual(facebook.publicar_aviso(
+                "Aviso", clave="aviso:lluvia:2026-12-18",
+                base_dir=base), "1")
             self.assertEqual(post.call_count, 1)
 
 
