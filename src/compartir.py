@@ -104,6 +104,29 @@ def _fecha_en_raiz(carpeta):
     return m.group(1) if m else None
 
 
+def _destino_guardado(ruta_pagina, fecha=None):
+    """Destino de redirección ya escrito en una página compartir/
+    de esa misma fecha, o None. Sirve para no degradar un permalink
+    bueno a la página genérica en una corrida sin post_id."""
+    try:
+        texto = ruta_pagina.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    if fecha:
+        m = re.search(
+            r'name="compartir-fecha" content="(\d{4}-\d{2}-\d{2})"', texto)
+        if not m or m.group(1) != str(fecha):
+            return None
+    m = re.search(r'location\.replace\(("[^"]*")\)', texto)
+    if not m:
+        return None
+    try:
+        destino = json.loads(m.group(1))
+    except ValueError:
+        return None
+    return destino if destino and destino != PAGINA_FACEBOOK else None
+
+
 def generar_pagina_compartir(titulo, descripcion, url_imagen,
                              url_destino, base_dir=None, subruta=None,
                              actualizar_raiz=True, fecha=None):
@@ -121,6 +144,20 @@ def generar_pagina_compartir(titulo, descripcion, url_imagen,
         descripcion_e = html.escape(descripcion, quote=True)
         imagen_e = html.escape(url_imagen or IMAGEN_DEFECTO, quote=True)
         destino = url_destino or PAGINA_FACEBOOK
+        seguro_previo = _subruta_segura(subruta)
+        if destino == PAGINA_FACEBOOK and fecha:
+            # Sin post_id (estado viejo/duplicado): si la página de
+            # hoy ya enlazaba la publicación, conservar ese
+            # permalink; solo sin él se apunta a la página.
+            candidatas = [carpeta / "index.html"]
+            if seguro_previo:
+                candidatas.insert(
+                    0, carpeta / seguro_previo / "index.html")
+            for candidata in candidatas:
+                guardado = _destino_guardado(candidata, fecha)
+                if guardado:
+                    destino = guardado
+                    break
         destino_e = html.escape(destino, quote=True)
         destino_js = json.dumps(destino)
         seguro = _subruta_segura(subruta)
@@ -179,7 +216,9 @@ def generar_pagina_compartir(titulo, descripcion, url_imagen,
 
 def _tarjeta_archivada(base_dir, fecha):
     """Entrada del historial (docs/archive/cards.json): la de esa
-    fecha o, si no, la más reciente. None si no hay historial."""
+    fecha; sin fecha, la más reciente. Si se pidió una fecha y el
+    historial aún no la trae, None (mejor el banner que la tarjeta
+    de ayer anunciada como la de hoy)."""
     base = (Path(base_dir) if base_dir
             else Path(__file__).resolve().parent.parent)
     try:
@@ -196,7 +235,7 @@ def _tarjeta_archivada(base_dir, fecha):
     for t in tarjetas:
         if fecha and str(t.get("date")) == str(fecha):
             return t
-    return tarjetas[0]
+    return None if fecha else tarjetas[0]
 
 
 def actualizar_compartir_tarjeta(post_id, caption, entrada_archivo=None,
