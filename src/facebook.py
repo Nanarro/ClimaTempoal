@@ -92,7 +92,9 @@ def publicar_foto(ruta_imagen, caption=None):
         return False
     if resultado and (resultado.get("post_id") or resultado.get("id")):
         logger.info("✅ Publicado en Facebook")
-        return True
+        # El id permite enlazar la publicación desde la página
+        # para compartir; sigue siendo verdadero para quien llama.
+        return resultado.get("post_id") or resultado.get("id")
     return False
 
 
@@ -107,7 +109,7 @@ def publicar_texto(mensaje):
     resultado = _post("feed", data={"message": texto})
     if resultado and resultado.get("id"):
         logger.info("✅ Publicado en Facebook")
-        return True
+        return resultado["id"]
     return False
 
 
@@ -152,32 +154,46 @@ def registrar_publicado(clave, texto, base_dir=None):
 
 
 def publicar_tarjeta_diaria(ruta_tarjeta, caption, fecha, base_dir=None):
-    """Tarjeta diaria en Facebook, una sola vez por fecha+caption."""
+    """Tarjeta diaria en Facebook, una sola vez por fecha+caption.
+
+    Devuelve el id de la publicación o False. El caption lleva el
+    enlace corto para compartir en WhatsApp con vista previa.
+    """
+    from .compartir import texto_con_enlace
+    caption = texto_con_enlace(caption or "", sufijo=fecha)
     clave = f"tarjeta:{fecha}"
-    if ya_publicado(clave, caption or "", base_dir):
+    if ya_publicado(clave, caption, base_dir):
         logger.info("   Facebook: tarjeta de hoy ya publicada, se omite")
         return False
-    if publicar_foto(ruta_tarjeta, caption):
+    post_id = publicar_foto(ruta_tarjeta, caption)
+    if post_id:
         try:
-            registrar_publicado(clave, caption or "", base_dir)
+            registrar_publicado(clave, caption, base_dir)
         except OSError as e:
             logger.warning(f"⚠️  Facebook: no se guardó el estado ({e})")
-        return True
+        return post_id
     return False
 
 
 def publicar_aviso(mensaje, clave=None, base_dir=None):
-    """Aviso urgente en Facebook (texto), sin repetir el mismo aviso."""
+    """Aviso urgente en Facebook (texto), sin repetir el mismo aviso.
+
+    Devuelve el id de la publicación o False. El aviso lleva el
+    enlace corto para compartir en WhatsApp con vista previa.
+    """
+    from .compartir import sufijo_aviso, texto_con_enlace
+    mensaje = texto_con_enlace(mensaje, sufijo=sufijo_aviso(clave, mensaje))
     if clave and ya_publicado(clave, mensaje, base_dir):
         logger.info("   Facebook: aviso ya publicado, se omite")
         return False
-    if publicar_texto(mensaje):
+    post_id = publicar_texto(mensaje)
+    if post_id:
         if clave:
             try:
                 registrar_publicado(clave, mensaje, base_dir)
             except OSError as e:
                 logger.warning(f"⚠️  Facebook: no se guardó el estado ({e})")
-        return True
+        return post_id
     return False
 
 

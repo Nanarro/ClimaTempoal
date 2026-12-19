@@ -267,6 +267,19 @@ def main():
             caption_tarjeta = generar_caption_tarjeta(
                 datos, ensemble=ensemble, narrativa_dia=narrativa_dia,
                 eventos_rio=eventos_rio)
+            # Enlace corto para compartir en WhatsApp con vista
+            # previa bonita (la publicación de Facebook sale sin
+            # foto al compartirla). Solo si cabe en el límite de
+            # Telegram para captions de foto.
+            try:
+                from src.compartir import texto_con_enlace
+                con_enlace = texto_con_enlace(
+                    caption_tarjeta,
+                    sufijo=obtener_hora_mexico().date().isoformat())
+                if len(con_enlace) <= 1024:
+                    caption_tarjeta = con_enlace
+            except Exception:
+                pass
         else:
             logger.warning("⚠️  No se pudo generar la tarjeta, se enviará solo texto")
     except Exception as e:
@@ -336,6 +349,7 @@ def main():
     # falla su envío, el reporte de texto sigue siendo el envío principal)
     logger.info("\n📋 PASO 5: Enviando reporte a Telegram...")
     if ruta_tarjeta:
+        entrada_archivo = None
         if enviar_foto_telegram(ruta_tarjeta, caption_tarjeta):
             # La web guarda solo esta tarjetita ya enviada. El workflow
             # confirma después el archivo en el repositorio; si algo
@@ -343,7 +357,7 @@ def main():
             if os.environ.get("ARCHIVAR_TARJETA_WEB", "").strip().lower() in (
                     "1", "true", "si", "sí", "yes"):
                 try:
-                    registrar_tarjeta_web(
+                    entrada_archivo = registrar_tarjeta_web(
                         ruta_tarjeta,
                         base_dir=os.path.dirname(os.path.abspath(__file__)),
                         run_id=os.environ.get("GITHUB_RUN_ID"),
@@ -360,10 +374,20 @@ def main():
         # se omite y si la API falla, Telegram no se ve afectado.
         try:
             from src.facebook import publicar_tarjeta_diaria
-            publicar_tarjeta_diaria(
+            post_id = publicar_tarjeta_diaria(
                 ruta_tarjeta, caption_tarjeta,
                 obtener_hora_mexico().date().isoformat(),
                 base_dir=os.path.dirname(os.path.abspath(__file__)))
+            if post_id:
+                # Página para compartir: og:image con la tarjeta
+                # archivada y redirección a esta publicación. El
+                # workflow la confirma junto con la tarjeta.
+                from src.compartir import actualizar_compartir_tarjeta
+                actualizar_compartir_tarjeta(
+                    post_id, caption_tarjeta,
+                    entrada_archivo=entrada_archivo,
+                    fecha=obtener_hora_mexico().date().isoformat(),
+                    base_dir=os.path.dirname(os.path.abspath(__file__)))
         except Exception as e:
             logger.warning(f"⚠️  Facebook no disponible ({e})")
     if ruta_navidad:
