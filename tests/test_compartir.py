@@ -48,6 +48,59 @@ class TestPaginaCompartir(unittest.TestCase):
             self.assertIn("location.replace", html)
             self.assertNotIn("<b>", html)
 
+    def test_raiz_es_la_tarjeta_del_dia_y_manana_la_reemplaza(self):
+        import json as _json
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "docs" / "archive").mkdir(parents=True)
+            (base / "docs" / "archive" / "cards.json").write_text(
+                _json.dumps({"cards": [
+                    {"file": "archive/cards/2026-12-19_060000_1.jpg",
+                     "date": "2026-12-19",
+                     "sent_at": "2026-12-19T06:00:00"},
+                    {"file": "archive/cards/2026-12-18_060000_1.jpg",
+                     "date": "2026-12-18",
+                     "sent_at": "2026-12-18T06:00:00"}]}),
+                encoding="utf-8")
+            # Sin entrada_archivo: sale del historial, la de hoy.
+            compartir.actualizar_compartir_tarjeta(
+                "111_222", "Hoy soleado, salgan tranquilos",
+                base_dir=tmp, fecha="2026-12-19")
+            raiz = (base / "docs" / "compartir" /
+                    "index.html").read_text(encoding="utf-8")
+            sub = (base / "docs" / "compartir" / "2026-12-19" /
+                   "index.html").read_text(encoding="utf-8")
+            for pagina in (raiz, sub):
+                self.assertIn("archive/cards/2026-12-19_060000_1.jpg",
+                              pagina)
+                self.assertIn("Hoy soleado, salgan tranquilos", pagina)
+                self.assertIn("https://www.facebook.com/111/posts/222/",
+                              pagina)
+            self.assertIn('og:url" content="https://nanarro.github.io/'
+                          'ClimaTempoal/compartir/"', raiz)
+            self.assertIn("compartir/2026-12-19/", sub)
+            # Un aviso NO pisa la raíz; solo su subpágina.
+            compartir.actualizar_compartir_aviso(
+                "111_333", "Lluvia fuerte", base_dir=tmp, clave="a:1")
+            self.assertEqual(raiz, (base / "docs" / "compartir" /
+                             "index.html").read_text(encoding="utf-8"))
+            # Mañana la tarjeta nueva reemplaza la raíz sola.
+            compartir.actualizar_compartir_tarjeta(
+                "111_444", "Mañana nublado",
+                entrada_archivo={"file": "archive/cards/2026-12-20.jpg"},
+                base_dir=tmp, fecha="2026-12-20")
+            raiz2 = (base / "docs" / "compartir" /
+                     "index.html").read_text(encoding="utf-8")
+            self.assertIn("archive/cards/2026-12-20.jpg", raiz2)
+            self.assertIn("https://www.facebook.com/111/posts/444/", raiz2)
+            # Una corrida vieja no degrada la raíz.
+            compartir.actualizar_compartir_tarjeta(
+                "111_222", "Hoy soleado",
+                entrada_archivo={"file": "archive/cards/2026-12-19.jpg"},
+                base_dir=tmp, fecha="2026-12-19")
+            self.assertEqual(raiz2, (base / "docs" / "compartir" /
+                              "index.html").read_text(encoding="utf-8"))
+
     def test_aviso_imagen_defecto(self):
         with tempfile.TemporaryDirectory() as tmp:
             ruta = compartir.actualizar_compartir_aviso(
@@ -80,12 +133,14 @@ class TestFacebookDevuelveId(unittest.TestCase):
             self.assertEqual(post_id, "111_222")
             caption = post.call_args[1]["data"]["caption"]
             self.assertIn("compartir/2026-12-19/", caption)
-            # Segunda vez: anti-duplicados, no vuelve a publicar
+            # Segunda vez: anti-duplicados, no vuelve a publicar,
+            # pero devuelve el id ya publicado para refrescar
+            # compartir/ sin duplicar el post.
             with patch.object(facebook.requests, "post",
                               return_value=respuesta) as post2:
-                self.assertFalse(facebook.publicar_tarjeta_diaria(
+                self.assertEqual(facebook.publicar_tarjeta_diaria(
                     str(img), "Hola Tempoal", "2026-12-19",
-                    base_dir=tmp))
+                    base_dir=tmp), "111_222")
                 post2.assert_not_called()
 
     def test_aviso_devuelve_id(self):

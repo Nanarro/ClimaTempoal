@@ -78,8 +78,10 @@ class TestFacebook(unittest.TestCase):
                                200, {"post_id": "1"})) as post:
             self.assertTrue(facebook.publicar_tarjeta_diaria(
                 img.name, "Caption de hoy", "2026-12-18", base_dir=base))
-            self.assertFalse(facebook.publicar_tarjeta_diaria(
-                img.name, "Caption de hoy", "2026-12-18", base_dir=base))
+            # Duplicado: no republica, devuelve el id ya publicado
+            # para que compartir/ se refresque con la tarjeta de hoy.
+            self.assertEqual(facebook.publicar_tarjeta_diaria(
+                img.name, "Caption de hoy", "2026-12-18", base_dir=base), "1")
             self.assertEqual(post.call_count, 1)
 
     def test_anti_duplicados_aviso(self):
