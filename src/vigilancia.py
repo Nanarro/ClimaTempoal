@@ -816,6 +816,17 @@ def revisar_alertas(base_dir=None, ahora=None, enviar=True, datos=None,
             texto_aviso = formatear_aviso(
                 a_enviar, ahora, diagnostico, nombre_ia, corroboracion
             )
+            # Enlace corto para compartir en WhatsApp con vista
+            # previa (el mismo en Telegram y Facebook).
+            clave_aviso = "aviso:" + ",".join(
+                sorted(ev["id"] for ev in a_enviar))
+            try:
+                from .compartir import sufijo_aviso, texto_con_enlace
+                texto_aviso = texto_con_enlace(
+                    texto_aviso,
+                    sufijo=sufijo_aviso(clave_aviso, texto_aviso))
+            except Exception:
+                pass
             ok = enviar_mensaje_telegram(texto_aviso)
             # Facebook (opcional, best-effort): el mismo aviso público
             # en la página; sin secretos se omite y un fallo ahí nunca
@@ -823,10 +834,15 @@ def revisar_alertas(base_dir=None, ahora=None, enviar=True, datos=None,
             if ok:
                 try:
                     from .facebook import publicar_aviso
-                    clave = "aviso:" + ",".join(
-                        sorted(ev["id"] for ev in a_enviar))
-                    publicar_aviso(texto_aviso, clave=clave,
-                                   base_dir=base_dir)
+                    post_id = publicar_aviso(
+                        texto_aviso, clave=clave_aviso,
+                        base_dir=base_dir)
+                    if post_id:
+                        from .compartir import (
+                            actualizar_compartir_aviso)
+                        actualizar_compartir_aviso(
+                            post_id, texto_aviso, base_dir=base_dir,
+                            clave=clave_aviso)
                 except Exception as e:
                     logger.warning(f"⚠️  Facebook no disponible ({e})")
         if ok:
