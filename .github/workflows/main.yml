@@ -60,13 +60,13 @@ jobs:
       - name: 🗂️ Guardar tarjeta diaria en la web
         if: always() && inputs.cumple_ariz != 'true'
         run: |
-          if [ -z "$(git status --porcelain -- docs/archive docs/data/facebook-estado.json)" ]; then
+          if [ -z "$(git status --porcelain -- docs/archive docs/compartir docs/data/facebook-estado.json)" ]; then
             echo "No hay tarjeta nueva para guardar en la web."
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add docs/archive docs/data/facebook-estado.json 2>/dev/null || git add docs/archive
+          git add docs/archive docs/compartir docs/data/facebook-estado.json 2>/dev/null || git add docs/archive docs/compartir
           git commit -m "Registrar tarjeta diaria en la web"
           git pull --rebase origin main
           git push origin HEAD:main
