@@ -1,32 +1,30 @@
 {
- "avisados": {
-  "lluvia_importante:2026-12-17": 2
- },
+ "avisados": {},
  "snapshot": {
-  "2026-12-18": {
-   "tmax": 23.6,
-   "tmin": 15.5,
-   "lluvia_prob": 99,
-   "lluvia_mm": 1.4
-  },
   "2026-12-19": {
-   "tmax": 23.0,
+   "tmax": 22.3,
    "tmin": 16.0,
    "lluvia_prob": 25,
-   "lluvia_mm": 0.1
-  },
-  "2026-12-20": {
-   "tmax": 25.6,
-   "tmin": 16.8,
-   "lluvia_prob": 6,
    "lluvia_mm": 0.0
   },
+  "2026-12-20": {
+   "tmax": 24.5,
+   "tmin": 16.0,
+   "lluvia_prob": 13,
+   "lluvia_mm": 0.1
+  },
   "2026-12-21": {
-   "tmax": 27.6,
-   "tmin": 19.2,
-   "lluvia_prob": 12,
-   "lluvia_mm": 0.5
+   "tmax": 27.2,
+   "tmin": 17.3,
+   "lluvia_prob": 31,
+   "lluvia_mm": 0.9
+  },
+  "2026-12-22": {
+   "tmax": 28.4,
+   "tmin": 19.1,
+   "lluvia_prob": 2,
+   "lluvia_mm": 0.0
   }
  },
- "ultima_revision": "2026-12-19T19:50:27.150229-06:00"
+ "ultima_revision": "2026-12-20T01:57:28.092405-06:00"
 }
