@@ -18,15 +18,15 @@
   "2026-12-20": {
    "tmax": 25.6,
    "tmin": 16.8,
-   "lluvia_prob": 20,
+   "lluvia_prob": 6,
    "lluvia_mm": 0.0
   },
   "2026-12-21": {
    "tmax": 27.6,
    "tmin": 19.2,
-   "lluvia_prob": 20,
+   "lluvia_prob": 12,
    "lluvia_mm": 0.5
   }
  },
- "ultima_revision": "2026-12-19T13:46:05.475396-06:00"
+ "ultima_revision": "2026-12-19T19:50:27.150229-06:00"
 }
