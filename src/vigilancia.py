@@ -816,17 +816,10 @@ def revisar_alertas(base_dir=None, ahora=None, enviar=True, datos=None,
             texto_aviso = formatear_aviso(
                 a_enviar, ahora, diagnostico, nombre_ia, corroboracion
             )
-            # Enlace corto para compartir en WhatsApp con vista
-            # previa (el mismo en Telegram y Facebook).
+            # Sin enlace «Compártelo» en el texto público (decisión
+            # de Genaro 2026-12-21: en Facebook parece sospechoso).
             clave_aviso = "aviso:" + ",".join(
                 sorted(ev["id"] for ev in a_enviar))
-            try:
-                from .compartir import sufijo_aviso, texto_con_enlace
-                texto_aviso = texto_con_enlace(
-                    texto_aviso,
-                    sufijo=sufijo_aviso(clave_aviso, texto_aviso))
-            except Exception:
-                pass
             ok = enviar_mensaje_telegram(texto_aviso)
             # Facebook (opcional, best-effort): el mismo aviso público
             # en la página; sin secretos se omite y un fallo ahí nunca

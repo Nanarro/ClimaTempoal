@@ -267,19 +267,8 @@ def main():
             caption_tarjeta = generar_caption_tarjeta(
                 datos, ensemble=ensemble, narrativa_dia=narrativa_dia,
                 eventos_rio=eventos_rio)
-            # Enlace corto para compartir en WhatsApp con vista
-            # previa bonita (la publicación de Facebook sale sin
-            # foto al compartirla). Solo si cabe en el límite de
-            # Telegram para captions de foto.
-            try:
-                from src.compartir import texto_con_enlace
-                con_enlace = texto_con_enlace(
-                    caption_tarjeta,
-                    sufijo=obtener_hora_mexico().date().isoformat())
-                if len(con_enlace) <= 1024:
-                    caption_tarjeta = con_enlace
-            except Exception:
-                pass
+            # Sin enlace «Compártelo» en el texto público (decisión
+            # de Genaro 2026-12-21: en Facebook parece sospechoso).
         else:
             logger.warning("⚠️  No se pudo generar la tarjeta, se enviará solo texto")
     except Exception as e:

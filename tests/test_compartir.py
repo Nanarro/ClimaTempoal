@@ -14,11 +14,10 @@ class TestEnlace(unittest.TestCase):
             "https://nanarro.github.io/ClimaTempoal/compartir/"
             "2026-12-19/")
 
-    def test_texto_con_enlace_no_duplica(self):
-        una = compartir.texto_con_enlace("Hola Tempoal", "2026-12-19")
-        self.assertIn("Compártelo:", una)
-        self.assertEqual(compartir.texto_con_enlace(una, "2026-12-19"),
-                         una)
+    def test_sin_funcion_que_agregue_enlace_al_texto(self):
+        # Desde el 2026-12-21 ningún texto público lleva el enlace
+        # «Compártelo» (en Facebook parece sospechoso).
+        self.assertFalse(hasattr(compartir, "texto_con_enlace"))
 
     def test_permalink(self):
         self.assertEqual(
@@ -150,7 +149,7 @@ class TestFacebookDevuelveId(unittest.TestCase):
         os.environ.pop("FB_PAGE_ID", None)
         os.environ.pop("FB_PAGE_TOKEN", None)
 
-    def test_tarjeta_caption_con_enlace_y_devuelve_id(self):
+    def test_tarjeta_caption_sin_enlace_y_devuelve_id(self):
         respuesta = MagicMock(status_code=200)
         respuesta.json.return_value = {"post_id": "111_222", "id": "9"}
         with tempfile.TemporaryDirectory() as tmp:
@@ -163,7 +162,8 @@ class TestFacebookDevuelveId(unittest.TestCase):
                     base_dir=tmp)
             self.assertEqual(post_id, "111_222")
             caption = post.call_args[1]["data"]["caption"]
-            self.assertIn("compartir/2026-12-19/", caption)
+            self.assertNotIn("Compártelo", caption)
+            self.assertNotIn("nanarro.github.io", caption)
             # Segunda vez: anti-duplicados, no vuelve a publicar,
             # pero devuelve el id ya publicado para refrescar
             # compartir/ sin duplicar el post.
@@ -183,8 +183,9 @@ class TestFacebookDevuelveId(unittest.TestCase):
                 post_id = facebook.publicar_aviso(
                     "Lluvia fuerte", clave="aviso:x", base_dir=tmp)
             self.assertEqual(post_id, "111_333")
-            self.assertIn("compartir/aviso-",
-                          post.call_args[1]["data"]["message"])
+            mensaje = post.call_args[1]["data"]["message"]
+            self.assertNotIn("Compártelo", mensaje)
+            self.assertNotIn("nanarro.github.io", mensaje)
 
 
 if __name__ == "__main__":

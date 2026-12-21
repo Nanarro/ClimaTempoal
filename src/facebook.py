@@ -199,15 +199,14 @@ def registrar_publicado(clave, texto, base_dir=None, post_id=None):
 def publicar_tarjeta_diaria(ruta_tarjeta, caption, fecha, base_dir=None):
     """Tarjeta diaria en Facebook, una sola vez por fecha.
 
-    Devuelve el id de la publicación o False. El caption lleva el
-    enlace corto para compartir en WhatsApp con vista previa. Si la
+    Devuelve el id de la publicación o False. El caption va SIN
+    enlace «Compártelo» (decisión de Genaro 2026-12-21). Si la
     tarjeta de hoy ya salió (aunque el estado viejo no traiga
-    post_id y el caption nuevo sea otro o lleve el enlace), no se
+    post_id y el caption nuevo sea otro), no se
     republica jamás: se devuelve el id guardado, o False si no hay,
     y compartir/ apunta a la página en vez de a la publicación.
     """
-    from .compartir import texto_con_enlace
-    caption = texto_con_enlace(caption or "", sufijo=fecha)
+    caption = _sin_enlace_compartir(caption or "")
     clave = f"tarjeta:{fecha}"
     if ya_publicada_tarjeta(fecha, base_dir):
         logger.info("   Facebook: tarjeta de hoy ya publicada, se omite")
@@ -228,11 +227,10 @@ def publicar_tarjeta_diaria(ruta_tarjeta, caption, fecha, base_dir=None):
 def publicar_aviso(mensaje, clave=None, base_dir=None):
     """Aviso urgente en Facebook (texto), sin repetir el mismo aviso.
 
-    Devuelve el id de la publicación o False. El aviso lleva el
-    enlace corto para compartir en WhatsApp con vista previa.
+    Devuelve el id de la publicación o False. El aviso va SIN
+    enlace «Compártelo» (decisión de Genaro 2026-12-21).
     """
-    from .compartir import sufijo_aviso, texto_con_enlace
-    mensaje = texto_con_enlace(mensaje, sufijo=sufijo_aviso(clave, mensaje))
+    mensaje = _sin_enlace_compartir(mensaje or "")
     if clave and ya_publicado(clave, mensaje, base_dir):
         logger.info("   Facebook: aviso ya publicado, se omite")
         return post_id_publicado(clave, base_dir) or False
