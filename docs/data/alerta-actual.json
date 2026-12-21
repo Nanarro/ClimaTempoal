@@ -1,4 +1,14 @@
 {
- "actualizada": "2026-12-20T23:22:33.057149-06:00",
- "eventos": []
+ "actualizada": "2026-12-21T08:57:31.291856-06:00",
+ "eventos": [
+  {
+   "id": "niebla:2026-12-22",
+   "tipo": "niebla",
+   "fecha": "2026-12-22",
+   "severidad": 1,
+   "titulo": "Niebla densa mañana temprano en Tempoal",
+   "detalle": "Visibilidad muy baja en la madrugada y primeras horas.",
+   "preparar": "Manejar despacio y con luces encendidas."
+  }
+ ]
 }
