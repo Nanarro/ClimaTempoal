@@ -1,5 +1,5 @@
 #!/bin/sh
-# ClimaTempoal — instalador de un solo comando (Linux, macOS y Termux)
+# ClimaTempoal — instalador de un solo comando (Linux, macOS, Termux y a-Shell en iOS/iPadOS)
 #
 #   curl -fsSL https://nanarro.github.io/ClimaTempoal/instalar.sh | sh
 #
@@ -20,8 +20,19 @@ ES_TERMUX=0
 case "${PREFIX:-}" in
   *com.termux*) ES_TERMUX=1 ;;
 esac
+# a-Shell (iOS/iPadOS): $HOME es de solo lectura y los comandos del
+# usuario viven en ~/Documents/bin, que ya está en el PATH. Python y
+# curl ya vienen incluidos en la app.
+ES_ASHELL=0
+if [ "${TERM_PROGRAM:-}" = "a-Shell" ]; then
+  ES_ASHELL=1
+elif [ -d "$HOME/Documents" ] && [ ! -w "$HOME" ]; then
+  ES_ASHELL=1
+fi
 if [ "$ES_TERMUX" = 1 ]; then
   BIN="$PREFIX/bin"
+elif [ "$ES_ASHELL" = 1 ]; then
+  BIN="$HOME/Documents/bin"
 else
   BIN="$HOME/.local/bin"
 fi
@@ -37,7 +48,9 @@ if [ "$ACCION" = "--desinstalar" ]; then
   else
     decir "ClimaTempoal no estaba instalado en $BIN; nada que quitar."
   fi
-  decir "Si quieres, borra también la línea de ClimaTempoal en tu .bashrc o .zshrc."
+  if [ "$ES_TERMUX" = 0 ] && [ "$ES_ASHELL" = 0 ]; then
+    decir "Si quieres, borra también la línea de ClimaTempoal en tu .bashrc o .zshrc."
+  fi
   exit 0
 fi
 
@@ -105,7 +118,7 @@ case ":$PATH:" in
   *":$BIN:"*) EN_PATH=1 ;;
   *) EN_PATH=0 ;;
 esac
-if [ "$EN_PATH" = 0 ] && [ "$ES_TERMUX" = 0 ]; then
+if [ "$EN_PATH" = 0 ] && [ "$ES_TERMUX" = 0 ] && [ "$ES_ASHELL" = 0 ]; then
   case "${SHELL:-}" in
     */zsh) RC="$HOME/.zshrc" ;;
     *) RC="$HOME/.bashrc" ;;
@@ -122,8 +135,8 @@ if [ "$EN_PATH" = 0 ] && [ "$ES_TERMUX" = 0 ]; then
 fi
 
 # 4) Verificación final.
-if "$DESTINO" --version >/dev/null 2>&1; then
-  decir "Listo: $("$DESTINO" --version) quedó instalado."
+if python3 "$DESTINO" --version >/dev/null 2>&1; then
+  decir "Listo: $(python3 "$DESTINO" --version) quedó instalado."
   decir "Úsalo escribiendo: climatempoal"
 else
   decir "Algo falló al verificar la instalación."
