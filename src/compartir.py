@@ -2,9 +2,8 @@
 Página propia para compartir en WhatsApp con vista previa bonita.
 
 Facebook no entrega imagen al compartir una publicación en WhatsApp
-(sale el texto genérico sin foto). La solución: cada publicación
-incluye un enlace corto a esta página (docs/compartir/index.html en
-GitHub Pages), que trae las etiquetas og: con la tarjeta del día
+(sale el texto genérico sin foto). Esta página (docs/compartir/
+index.html en GitHub Pages) trae las etiquetas og: con la tarjeta del día
 como imagen. Al abrirla, redirige de inmediato a la publicación de
 Facebook. Los rastreadores de WhatsApp/Facebook leen las etiquetas
 og: (no ejecutan el JavaScript de redirección), así que la vista
@@ -21,6 +20,10 @@ raíz: solo generan su subpágina.
 
 Todo es best-effort: si generar la página falla, se registra una
 advertencia y nunca se afecta Telegram ni Facebook.
+
+Desde el 2026-12-21 (decisión de Genaro: el enlace parece
+sospechoso en Facebook) ningún texto público incluye el enlace
+«Compártelo»; la página se sigue generando en silencio.
 """
 
 import hashlib
@@ -45,18 +48,9 @@ def _subruta_segura(sufijo):
 
 
 def enlace_compartir(sufijo=None):
-    """Enlace corto para el caption, con subpágina por día/aviso."""
+    """URL interna de la subpágina por día/aviso (og:url)."""
     seguro = _subruta_segura(sufijo)
     return f"{URL_COMPARTIR}{seguro}/" if seguro else URL_COMPARTIR
-
-
-def texto_con_enlace(texto, sufijo=None):
-    """Agrega la línea para compartir si el texto aún no la trae."""
-    texto = (texto or "").rstrip()
-    if URL_COMPARTIR in texto:
-        return texto
-    linea = f"📲 Compártelo: {enlace_compartir(sufijo)}"
-    return f"{texto}\n\n{linea}" if texto else linea
 
 
 def sufijo_aviso(clave=None, mensaje=""):
