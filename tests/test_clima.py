@@ -80,3 +80,33 @@ class TestFormato(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+class TestSepararDiasPrevios(unittest.TestCase):
+    """past_days=2 no desplaza daily[0]=hoy ni hourly."""
+
+    def test_separa_antier_ayer(self):
+        from src.clima import _separar_dias_previos
+        fechas = ['2026-12-20', '2026-12-21', '2026-12-22',
+                  '2026-12-23']
+        data = {
+            'current': {'time': '2026-12-22T06:00'},
+            'daily': {'time': fechas,
+                      'temperature_2m_max': [30, 21, 26, 27]},
+            'hourly': {'time': [f + 'T00:00' for f in fechas],
+                       'temperature_2m': [20, 14, 17, 18]},
+        }
+        out = _separar_dias_previos(data)
+        self.assertEqual(out['daily']['time'][0], '2026-12-22')
+        self.assertEqual(out['daily_previos']['time'],
+                         ['2026-12-20', '2026-12-21'])
+        self.assertEqual(out['hourly']['time'][0],
+                         '2026-12-22T00:00')
+
+    def test_sin_pasado_no_toca(self):
+        from src.clima import _separar_dias_previos
+        data = {'current': {'time': '2026-12-22T06:00'},
+                'daily': {'time': ['2026-12-22', '2026-12-23']},
+                'hourly': {'time': ['2026-12-22T00:00']}}
+        out = _separar_dias_previos(data)
+        self.assertEqual(out['daily']['time'][0], '2026-12-22')
+        self.assertNotIn('daily_previos', out)

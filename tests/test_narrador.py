@@ -1111,5 +1111,127 @@ class TestFaseFrente(unittest.TestCase):
         self.assertNotIn('dejó', texto)
 
 
+
+def _con_previos(datos, tmax, tmin, lluvia, rafagas, direcciones):
+    """Añade antier (20 dic) y ayer (21 dic) como daily_previos."""
+    datos['daily_previos'] = {
+        'time': ['2026-12-20', '2026-12-21'],
+        'temperature_2m_max': tmax,
+        'temperature_2m_min': tmin,
+        'precipitation_probability_max': [0, 0],
+        'precipitation_sum': lluvia,
+        'wind_gusts_10m_max': rafagas,
+        'wind_direction_10m_dominant': direcciones,
+    }
+    return datos
+
+
+class TestFaseFrenteAyerAntier(unittest.TestCase):
+    """Ayer/antier distinguen residual de futuro (22 dic 2026)."""
+
+    def test_residual_entro_ayer_hoy_recupera(self):
+        # Antier cálido, ayer cayó con norte y lluvia, hoy 26°
+        # tranquilo recuperando: sin ayer sería sin_evidencia.
+        datos = _con_previos(
+            _datos_frente([26, 27, 28, 29], [17, 18, 19, 20],
+                          [0, 0, 0, 0], [0, 0, 0, 0],
+                          [15, 15, 15, 15], [90, 90, 90, 90]),
+            [30, 21], [20, 14], [0, 6], [15, 55], [90, 350])
+        info = determinar_fase_frente(datos)
+        self.assertEqual(info['fase'], 'pasada')
+        self.assertTrue(info['residual_previo'])
+        self.assertEqual(info['etiqueta_entrada_previa'],
+                         'ayer lunes')
+        prompt = construir_prompt_dia(
+            datos, corroboracion={'frente_numero': 13})
+        self.assertIn('Ayer: máxima 21', prompt)
+        self.assertIn('Antier: máxima 30', prompt)
+        self.assertIn('Entró ayer lunes', prompt)
+        respaldo = texto_respaldo_frente(datos, {'frente_numero': 13})
+        self.assertIn('aire frío que dejó', respaldo)
+        self.assertIn('Entró ayer lunes', respaldo)
+
+    def test_frente_antier(self):
+        # Antier ya frío con norte, ayer y hoy residuales.
+        datos = _con_previos(
+            _datos_frente([25, 26, 27, 28], [16, 17, 18, 19],
+                          [0, 0, 0, 0], [0, 0, 0, 0],
+                          [15, 15, 15, 15], [90, 90, 90, 90]),
+            [20, 21], [12, 13], [4, 0], [50, 30], [350, 350])
+        info = determinar_fase_frente(datos)
+        self.assertEqual(info['fase'], 'pasada')
+        self.assertEqual(info['etiqueta_entrada_previa'],
+                         'antier domingo')
+
+    def test_futuro_con_ayer_calido(self):
+        datos = _con_previos(
+            _datos_frente([29, 27, 19, 18], [19, 17, 13, 12],
+                          [0, 20, 40, 30], [0, 0, 1, 0.5],
+                          [18, 38, 55, 40], [90, 350, 350, 350]),
+            [29, 30], [19, 20], [0, 0], [15, 15], [90, 90])
+        info = determinar_fase_frente(datos)
+        self.assertEqual(info['fase'], 'futura')
+        self.assertFalse(info['residual_previo'])
+        self.assertFalse(validar_narrativa(
+            'El aire fresco que nos dejó el frente frío número 14 '
+            'se siente hoy.', ['2026-12-22'], fase_frente='futura'))
+
+    def test_pasado_y_otro_futuro(self):
+        # Entró ayer (residual hoy 20°) y mañana cae otro con norte.
+        datos = _con_previos(
+            _datos_frente([20, 14, 15, 18], [12, 9, 10, 12],
+                          [0, 60, 20, 0], [0, 4, 0, 0],
+                          [20, 55, 40, 20], [350, 350, 350, 90]),
+            [30, 21], [20, 14], [0, 6], [15, 55], [90, 350])
+        info = determinar_fase_frente(datos)
+        self.assertEqual(info['fase'], 'futura')
+        self.assertTrue(info['residual_previo'])
+        prompt = construir_prompt_dia(
+            datos, corroboracion={'frente_numero': 14})
+        self.assertIn('frente anterior entró ayer lunes', prompt)
+        self.assertIn('OTRO que viene en camino', prompt)
+        respaldo = texto_respaldo_frente(datos, {'frente_numero': 14})
+        self.assertIn('aire frío que dejó el frente anterior',
+                      respaldo)
+        self.assertIn('viene en camino otro frente frío',
+                      respaldo)
+        # Validador: residual + aviso del nuevo sí; solo residual no.
+        self.assertTrue(validar_narrativa(
+            'Hoy sigue el aire frío que dejó el frente anterior y '
+            'viene en camino el frente frío número 14 con viento '
+            'fuerte del norte.',
+            ['2026-12-22', '2026-12-23'], fase_frente='futura',
+            residual_previo=True))
+        self.assertFalse(validar_narrativa(
+            'Hoy se siente el aire frío que dejó el frente frío '
+            'número 14.',
+            ['2026-12-22'], fase_frente='futura',
+            residual_previo=True))
+
+    def test_sin_evidencia_con_ayer_calido(self):
+        datos = _con_previos(
+            _datos_frente([29, 30, 30, 31], [20, 20, 21, 21],
+                          [0, 0, 0, 0], [0, 0, 0, 0],
+                          [15, 15, 15, 15], [90, 90, 90, 90]),
+            [29, 30], [19, 20], [0, 0], [15, 15], [90, 90])
+        info = determinar_fase_frente(datos)
+        self.assertEqual(info['fase'], 'sin_evidencia')
+        self.assertFalse(info['residual_previo'])
+
+    def test_serie_con_pasado_en_daily_por_fecha(self):
+        # daily incluyendo pasado + fecha_hoy: se corta por fecha.
+        datos = _datos_frente(
+            [30, 21, 26, 27, 28], [20, 14, 17, 18, 19],
+            [0, 0, 0, 0, 0], [0, 6, 0, 0, 0],
+            [15, 55, 15, 15, 15], [90, 350, 90, 90, 90])
+        datos['daily']['time'] = ['2026-12-20', '2026-12-21',
+                                  '2026-12-22', '2026-12-23',
+                                  '2026-12-24']
+        datos['fecha_hoy'] = '2026-12-22'
+        info = determinar_fase_frente(datos)
+        self.assertEqual(info['fase'], 'pasada')
+        self.assertEqual(info['tmax_hoy'], 26)
+        self.assertEqual(info['tmax_ayer'], 21)
+
 if __name__ == '__main__':
     unittest.main()
