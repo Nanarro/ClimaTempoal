@@ -1,0 +1,735 @@
+"""
+Compuerta de verificación de textos públicos de ClimaTempoal.
+
+Pedido de Genaro (22 dic 2026): el texto de la IA no se dispara de
+una; primero se comprueba lo que dice contra los datos locales
+(Open-Meteo, antier..pasado mañana o la semana) y contra la fuente
+oficial mexicana (SMN/CONAGUA: aviso vigente, número de frente,
+región Veracruz/Tamaulipas y fenómeno). Si una afirmación concreta
+no se sostiene, se devuelve el motivo («dijiste X pero los datos
+dicen Y») para que la IA reescriba; nunca se publica sin pasar.
+
+Es determinista (código, no otra IA opinando): solo comprueba
+afirmaciones concretas comprobables — fase y número de frente,
+lluvia sí/no y su fuerza, viento/norte y calma, temperaturas en
+grados citadas, días/fechas, frío/calor extremo, helada, nieve,
+niebla, inundación/río, tecnicismos y URLs. Las frases genéricas
+de ropa o chamarra no se verifican.
+"""
+
+import re
+import unicodedata
+from datetime import datetime, timedelta
+
+_MESES = {
+    "enero": 1, "febrero": 2, "marzo": 3, "abril": 4, "mayo": 5,
+    "junio": 6, "julio": 7, "agosto": 8, "septiembre": 9,
+    "setiembre": 9, "octubre": 10, "noviembre": 11, "diciembre": 12,
+}
+_DIAS = {
+    "lunes": 0, "martes": 1, "miercoles": 2, "jueves": 3,
+    "viernes": 4, "sabado": 5, "domingo": 6,
+}
+_PATRON_FECHA = re.compile(
+    r"(\d{1,2})\s+de\s+(" + "|".join(_MESES) + r")")
+_PATRON_GRADOS = re.compile(r"(-?\d{1,2})\s*(?:°|grados?\b)")
+_PATRON_ENTRE = re.compile(
+    r"entre\s+(-?\d{1,2})\s+y\s+(-?\d{1,2})\s*(?:°|grados?\b)")
+_PATRON_FRENTE_NUM = re.compile(
+    r"frente(?:\s+frio)?\s*(?:numero|num\.?|n\.?)?\s*(\d{1,2})\b")
+_PATRON_AVISO_NUM = re.compile(r"aviso\s*(?:numero|num\.?)?\s*(\d{2,4})\b")
+
+# Afirmaciones de fase de frente (antes vivían en narrador.py).
+_PATRON_FRENTE_PASADO = re.compile(
+    r"dejo el frente|aire (frio|fresco) que dejo|"
+    r"frente[^.]{0,40}ya paso|ya paso[^.]{0,40}frente|"
+    r"paso por tempoal|nos dejo el frente|entro (ayer|antier)")
+_PATRON_FRENTE_FUTURO = re.compile(
+    r"viene en camino|en camino el frente|viene el frente|"
+    r"frente[^.]{0,40}(viene|llegara|se acerca|esta por llegar)|"
+    r"llegara el frente|se acerca el frente")
+_PATRON_FRENTE_HOY = re.compile(
+    r"frente[^.]{0,40}(entra|llega|esta entrando) hoy|"
+    r"(entra|llega) hoy[^.]{0,40}frente|hoy entra el frente")
+
+
+def sin_acentos(texto):
+    descompuesto = unicodedata.normalize("NFKD", str(texto or ""))
+    return "".join(c for c in descompuesto
+                   if not unicodedata.combining(c))
+
+
+def normalizar(texto):
+    return sin_acentos(str(texto or "").lower())
+
+
+def fase_contradice_texto(normalizado, fase_frente,
+                          residual_previo=False,
+                          exigir_mencion=True):
+    """True si el texto afirma una fase de frente contraria a la real."""
+    if not fase_frente:
+        return False
+    dice_pasado = bool(_PATRON_FRENTE_PASADO.search(normalizado))
+    dice_futuro = bool(_PATRON_FRENTE_FUTURO.search(normalizado))
+    dice_hoy = bool(_PATRON_FRENTE_HOY.search(normalizado))
+    if (fase_frente in ("futura", "en_curso", "sin_evidencia")
+            and dice_pasado and not residual_previo):
+        return True
+    if fase_frente == "futura" and residual_previo and not dice_futuro:
+        return True
+    if fase_frente in ("pasada", "en_curso") and dice_futuro:
+        return True
+    if fase_frente in ("futura", "pasada") and dice_hoy:
+        return True
+    if exigir_mencion and fase_frente in ("futura", "en_curso") \
+            and "frente" not in normalizado:
+        return True
+    return False
+
+
+def _num(valor):
+    try:
+        return float(valor)
+    except (TypeError, ValueError):
+        return None
+
+
+def _es_norte(grados):
+    g = _num(grados)
+    return g is not None and (g >= 315 or g <= 45)
+
+
+def _fila_dia(daily, i):
+    def v(clave):
+        arr = (daily or {}).get(clave) or []
+        return _num(arr[i]) if i < len(arr) else None
+    tiempos = (daily or {}).get('time') or []
+    return {
+        'fecha': tiempos[i] if i < len(tiempos) else None,
+        'tmax': v('temperature_2m_max'),
+        'tmin': v('temperature_2m_min'),
+        'tmax_sens': v('apparent_temperature_max'),
+        'tmin_sens': v('apparent_temperature_min'),
+        'lluvia': v('precipitation_sum'),
+        'prob': v('precipitation_probability_max'),
+        'rafagas': v('wind_gusts_10m_max'),
+        'viento': v('wind_speed_10m_max'),
+        'direccion': v('wind_direction_10m_dominant'),
+        'codigo': v('weather_code'),
+        'uv': v('uv_index_max'),
+        'temps': set(),
+    }
+
+
+def contexto_desde_datos(datos=None, daily=None, corroboracion=None,
+                         fase_info=None, eventos=None,
+                         fechas_permitidas=None, rels_default=None,
+                         smn_intentado=True):
+    """
+    Contexto de verificación desde datos Open-Meteo.
+
+    `datos` completo (daily desde hoy + daily_previos antier/ayer +
+    hourly + current) o `daily` pelón desde hoy (semana: rel 0..6).
+    `corroboracion` es el dict del SMN o None si no respondió.
+    """
+    datos = datos or {}
+    daily = daily or datos.get('daily') or {}
+    tiempos = list(daily.get('time') or [])
+    hoy = datos.get('fecha_hoy') or (
+        (datos.get('current') or {}).get('time') or '')[:10]
+    idx_hoy = tiempos.index(hoy) if hoy and hoy in tiempos else 0
+    fecha_hoy = tiempos[idx_hoy] if idx_hoy < len(tiempos) else hoy
+    dias = {}
+    for rel in range(-2, 8):
+        i = idx_hoy + rel
+        if 0 <= i < len(tiempos):
+            dias[rel] = _fila_dia(daily, i)
+    previos = datos.get('daily_previos') or {}
+    for i, fecha in enumerate(previos.get('time') or []):
+        try:
+            rel = (datetime.strptime(fecha, "%Y-%m-%d")
+                   - datetime.strptime(fecha_hoy, "%Y-%m-%d")).days
+        except (ValueError, TypeError):
+            continue
+        if rel in (-2, -1):
+            dias[rel] = _fila_dia(previos, i)
+    # Hourly: temperaturas citables y máximos por fecha.
+    hourly = datos.get('hourly') or {}
+    por_fecha = {d['fecha']: d for d in dias.values() if d['fecha']}
+    for i, t in enumerate(hourly.get('time') or []):
+        dia = por_fecha.get(str(t)[:10])
+        if not dia:
+            continue
+        for clave in ('temperature_2m', 'apparent_temperature'):
+            arr = hourly.get(clave) or []
+            if i < len(arr) and _num(arr[i]) is not None:
+                dia['temps'].add(round(_num(arr[i])))
+        for clave, campo in (('precipitation_probability', 'prob'),
+                             ('wind_gusts_10m', 'rafagas')):
+            arr = hourly.get(clave) or []
+            if i < len(arr) and _num(arr[i]) is not None:
+                actual = dia.get(campo)
+                dia[campo] = max(actual or 0, _num(arr[i]))
+    actual = datos.get('current') or {}
+    if 0 in dias:
+        for clave in ('temperature_2m', 'apparent_temperature'):
+            if _num(actual.get(clave)) is not None:
+                dias[0]['temps'].add(round(_num(actual[clave])))
+    return _contexto(dias, fecha_hoy, corroboracion, fase_info,
+                     eventos, fechas_permitidas, rels_default,
+                     smn_intentado)
+
+
+def contexto_desde_alertas(alertas, fechas_permitidas=None,
+                           corroboracion=None, smn_intentado=False):
+    """Contexto desde las alertas fuente (explicación de alertas)."""
+    fuente = normalizar(" ".join(str(a or "") for a in (alertas or [])))
+    fechas = list(fechas_permitidas or [])
+    return {
+        'dias': {}, 'dias_smn': {}, 'fecha_hoy': fechas[0] if fechas else None,
+        'corroboracion': corroboracion,
+        'smn_intentado': smn_intentado,
+        'fase': None, 'residual_previo': False,
+        'eventos': [], 'tipos_evento': set(),
+        'fechas_permitidas': fechas,
+        'rels_default': [],
+        'fuente': fuente,
+        'grados_fuente': {int(g) for g in _PATRON_GRADOS.findall(fuente)},
+    }
+
+
+def _contexto(dias, fecha_hoy, corroboracion, fase_info, eventos,
+              fechas_permitidas, rels_default, smn_intentado):
+    eventos = list(eventos or [])
+    tipos = {e.get('tipo') for e in eventos if isinstance(e, dict)}
+    for e in eventos:
+        if not isinstance(e, dict):
+            continue
+        try:
+            rel = (datetime.strptime(e.get('fecha'), "%Y-%m-%d")
+                   - datetime.strptime(fecha_hoy, "%Y-%m-%d")).days
+        except (ValueError, TypeError):
+            continue
+        if rel in dias:
+            dias[rel].setdefault('eventos', set()).add(e.get('tipo'))
+    if fechas_permitidas is None:
+        fechas_permitidas = [dias[r]['fecha'] for r in sorted(dias)
+                             if r >= 0 and dias[r]['fecha']]
+    if rels_default is None:
+        rels_default = [r for r in sorted(dias) if r >= 0]
+    municipal = (corroboracion or {}).get('municipal') or {}
+    dias_smn = {}
+    for fecha, fila in municipal.items():
+        try:
+            rel = (datetime.strptime(fecha, "%Y-%m-%d")
+                   - datetime.strptime(fecha_hoy, "%Y-%m-%d")).days
+        except (ValueError, TypeError):
+            continue
+        dias_smn[rel] = fila
+    return {
+        'dias': dias, 'dias_smn': dias_smn, 'fecha_hoy': fecha_hoy,
+        'corroboracion': corroboracion,
+        'smn_intentado': smn_intentado,
+        'fase': (fase_info or {}).get('fase'),
+        'residual_previo': bool(
+            (fase_info or {}).get('residual_previo')),
+        'eventos': eventos, 'tipos_evento': tipos,
+        'fechas_permitidas': list(fechas_permitidas),
+        'rels_default': list(rels_default),
+        'fuente': "", 'grados_fuente': set(),
+    }
+
+
+def _lluvia_importante(dia):
+    if not dia:
+        return False
+    lluvia, prob, codigo = dia.get('lluvia'), dia.get('prob'), dia.get('codigo')
+    if lluvia is not None and lluvia >= 5:
+        return True
+    if (lluvia or 0) >= 2 and (prob or 0) >= 50:
+        return True
+    return bool(codigo is not None and 61 <= codigo <= 99
+                and (lluvia or 0) >= 1)
+
+
+def _lluvia_alguna(dia):
+    if not dia:
+        return False
+    if (dia.get('prob') or 0) >= 30 or (dia.get('lluvia') or 0) >= 1:
+        return True
+    codigo = dia.get('codigo')
+    return bool(codigo is not None
+                and (51 <= codigo <= 67 or 80 <= codigo <= 99))
+
+
+def _lluvia_fuerte(dia):
+    if not dia:
+        return False
+    if (dia.get('lluvia') or 0) >= 10:
+        return True
+    if (dia.get('lluvia') or 0) >= 5 and (dia.get('prob') or 0) >= 70:
+        return True
+    codigo = dia.get('codigo')
+    return bool(codigo is not None and codigo in (65, 67, 82, 95, 96, 99))
+
+
+def _norte_fuerte(dia, umbral=35):
+    if not dia:
+        return False
+    if (dia.get('rafagas') or 0) >= 50:
+        return True
+    return bool(_es_norte(dia.get('direccion'))
+                and (dia.get('rafagas') or 0) >= umbral)
+
+
+def _temps_dia(dia):
+    temps = set(dia.get('temps') or set())
+    for clave in ('tmax', 'tmin', 'tmax_sens', 'tmin_sens'):
+        if dia.get(clave) is not None:
+            temps.add(round(dia[clave]))
+    return temps
+
+
+def _rel_de_fecha(ctx, fecha_iso):
+    try:
+        return (datetime.strptime(fecha_iso, "%Y-%m-%d")
+                - datetime.strptime(ctx['fecha_hoy'], "%Y-%m-%d")).days
+    except (ValueError, TypeError):
+        return None
+
+
+def _alcance_oracion(ctx, oracion):
+    """Días (rel) de los que habla la oración; default del contexto."""
+    rels = set()
+    if re.search(r"\bantier\b", oracion):
+        rels.add(-2)
+    if re.search(r"\bayer\b", oracion):
+        rels.add(-1)
+    if re.search(r"pasado manana", oracion):
+        rels.add(2)
+    elif re.search(r"\bmanana\b(?!\s+(empieza|sera|habra|llovera|"
+                   r"llega|viene|se|estara|amanece))", oracion) \
+            and "por la manana" not in oracion \
+            and "esta manana" not in oracion \
+            and "de la manana" not in oracion:
+        pass  # "mañana" suelto ambiguo: no acota solo
+    if re.search(r"\bmanana\s+(empieza|sera|habra|llovera|llega|"
+                 r"viene|se|estara|amanece|miercoles|jueves|viernes|"
+                 r"sabado|domingo|lunes|martes)\b", oracion) \
+            or re.search(r"(desde|para|hacia|hasta)\s+manana\b", oracion):
+        rels.add(1)
+    if re.search(r"\bhoy\b|esta noche|esta tarde", oracion):
+        rels.add(0)
+    permitidas = {}
+    for fecha in ctx['fechas_permitidas']:
+        try:
+            dt = datetime.strptime(fecha, "%Y-%m-%d")
+        except (ValueError, TypeError):
+            continue
+        permitidas[dt.weekday()] = _rel_de_fecha(ctx, fecha)
+    for nombre, wd in _DIAS.items():
+        if re.search(r"\b" + nombre + r"\b", oracion) and wd in permitidas:
+            if permitidas[wd] is not None:
+                rels.add(permitidas[wd])
+    for coincidencia in _PATRON_FECHA.finditer(oracion):
+        for fecha in ctx['fechas_permitidas']:
+            try:
+                dt = datetime.strptime(fecha, "%Y-%m-%d")
+            except (ValueError, TypeError):
+                continue
+            if (dt.day == int(coincidencia.group(1))
+                    and dt.month == _MESES[coincidencia.group(2)]):
+                rel = _rel_de_fecha(ctx, fecha)
+                if rel is not None:
+                    rels.add(rel)
+    return sorted(rels) if rels else list(ctx['rels_default'])
+
+
+def _dias_alcance(ctx, rels):
+    return [ctx['dias'][r] for r in rels if r in ctx['dias']]
+
+
+def _evento_en(ctx, rels, tipos):
+    if ctx['tipos_evento'] & set(tipos) and not ctx['dias']:
+        return True
+    return any((ctx['dias'].get(r, {}).get('eventos') or set())
+               & set(tipos) for r in rels)
+
+
+def verificar_texto(texto, ctx, publico=True, max_lineas=5,
+                    max_caracteres=700):
+    """
+    Devuelve lista de motivos de rechazo (vacía = se puede publicar).
+
+    Cada motivo es concreto y accionable para la autocorrección:
+    qué se dijo y qué dicen los datos / el SMN.
+    """
+    motivos = []
+    if not texto or not str(texto).strip():
+        return ["el texto vino vacío"]
+    texto = str(texto).strip()
+    lineas = [l for l in texto.splitlines() if l.strip()]
+    if not 1 <= len(lineas) <= max_lineas:
+        motivos.append(f"tiene {len(lineas)} líneas y deben ser "
+                       f"máximo {max_lineas}")
+    if len(texto) > max_caracteres:
+        motivos.append(f"tiene {len(texto)} caracteres y el máximo "
+                       f"es {max_caracteres}")
+    norm = normalizar(texto)
+    if re.search(r"20\d\d", norm):
+        motivos.append("menciona un año; no escribas años")
+    if "record" in norm or "historic" in norm:
+        motivos.append("habla de récord/histórico y eso no está en "
+                       "los datos")
+    if publico and re.search(
+            r"km/h|hpa|\bmb\b|\bmm\b|%|presion|sensacion termica|"
+            r"https?://|www\.|gemini|groq|lectura de la ia|"
+            r"\bensemble\b", norm):
+        motivos.append("mete tecnicismos, porcentajes, enlaces o "
+                       "etiqueta de IA; al público va en palabras "
+                       "simples, sin números técnicos")
+    if not publico and re.search(r"https?://|www\.", norm):
+        motivos.append("mete un enlace largo")
+
+    corroboracion = ctx.get('corroboracion') or {}
+    smn_ok = bool(ctx.get('corroboracion'))
+    numero_smn = corroboracion.get('frente_numero')
+    region_smn = bool(corroboracion.get('menciona_veracruz')
+                      or corroboracion.get('menciona_tamaulipas')
+                      or corroboracion.get('menciona_region'))
+    fenomenos_smn = corroboracion.get('fenomenos') or {}
+    fase = ctx.get('fase')
+    residual = ctx.get('residual_previo') and fase == "futura"
+
+    # --- Fechas y días de semana contra el calendario real ---
+    ventana = {}
+    for fecha in ctx['fechas_permitidas']:
+        try:
+            dt = datetime.strptime(fecha, "%Y-%m-%d")
+            ventana[(dt.day, dt.month)] = dt
+        except (ValueError, TypeError):
+            continue
+    for coincidencia in _PATRON_FECHA.finditer(norm):
+        clave = (int(coincidencia.group(1)),
+                 _MESES[coincidencia.group(2)])
+        if ventana and clave not in ventana:
+            motivos.append(
+                f"menciona el {clave[0]} de {coincidencia.group(2)} "
+                "y esa fecha no está en el periodo de los datos")
+        # Día de semana junto a la fecha debe ser el real.
+        antes = norm[max(0, coincidencia.start() - 20):
+                     coincidencia.start()]
+        for nombre, wd in _DIAS.items():
+            if re.search(r"\b" + nombre + r"\b", antes) \
+                    and clave in ventana \
+                    and ventana[clave].weekday() != wd:
+                motivos.append(
+                    f"dice {nombre} {clave[0]} de "
+                    f"{coincidencia.group(2)} pero ese día no cae "
+                    f"{nombre}")
+    dias_permitidos = {dt.weekday() for dt in ventana.values()}
+    if ventana:
+        for nombre, wd in _DIAS.items():
+            if re.search(r"\b" + nombre + r"\b", norm) \
+                    and wd not in dias_permitidos:
+                motivos.append(
+                    f"menciona el {nombre} y ese día no está en el "
+                    "periodo permitido de los datos")
+
+    # --- Frente: fase local + corroboración SMN/CONAGUA ---
+    dice_frente = "frente" in norm
+    if fase_contradice_texto(norm, fase, residual,
+                             exigir_mencion=bool(numero_smn)):
+        motivos.append(
+            f"la fase del frente está mal dicha: los datos locales "
+            f"dicen que el frente está en fase «{fase}» (antier, "
+            "ayer, hoy, mañana y pasado revisados); reescribe sin "
+            "decir que ya pasó si viene, ni que viene si ya pasó, "
+            "y avísalo si viene o está entrando")
+    for coincidencia in _PATRON_FRENTE_NUM.finditer(norm):
+        numero_dicho = int(coincidencia.group(1))
+        if f"frente frio numero {numero_dicho}" in ctx.get('fuente', ""):
+            continue
+        if not smn_ok or not numero_smn:
+            motivos.append(
+                f"cita el frente frío número {numero_dicho} pero el "
+                "SMN/CONAGUA no lo confirmó (o no respondió); sin "
+                "confirmación oficial no se pone número de frente")
+        elif numero_dicho != int(numero_smn):
+            motivos.append(
+                f"dice frente frío número {numero_dicho} pero el "
+                f"aviso vigente del SMN/CONAGUA dice número "
+                f"{numero_smn}")
+    for coincidencia in _PATRON_AVISO_NUM.finditer(norm):
+        aviso_smn = corroboracion.get('numero_aviso')
+        if not smn_ok or not aviso_smn \
+                or coincidencia.group(1) != str(aviso_smn):
+            motivos.append(
+                f"cita el aviso {coincidencia.group(1)} y ese no es "
+                "el aviso vigente del SMN/CONAGUA")
+    if re.search(r"\bsmn\b|conagua", norm) and not smn_ok:
+        motivos.append("cita al SMN/CONAGUA pero no hubo "
+                       "corroboración oficial en esta corrida")
+    respaldo_frente_local = bool(
+        fase in ("futura", "en_curso", "pasada")
+        or _evento_en(ctx, list(ctx['dias']) or [0], ("frente_frio",))
+        or "frente" in ctx.get('fuente', ""))
+    if dice_frente and not numero_smn and not respaldo_frente_local:
+        motivos.append(
+            "afirma un frente frío que ni el SMN/CONAGUA ni los "
+            "datos locales respaldan; describe solo el viento o el "
+            "frío que sí dicen los datos, sin llamarlo frente")
+    elif dice_frente and smn_ok and not numero_smn:
+        motivos.append(
+            "llama frente frío a algo que el aviso vigente del "
+            "SMN/CONAGUA no confirma como frente; descríbelo en "
+            "palabras (viento fuerte del norte, baja la "
+            "temperatura) sin decir frente ni número")
+    elif dice_frente and not smn_ok and ctx.get('smn_intentado') \
+            and _PATRON_FRENTE_NUM.search(norm):
+        pass  # ya cubierto arriba: sin SMN, sin número
+    # Omisión: SMN confirma frente en la región y localmente viene
+    # o entra, pero el texto no avisa viento/frío que preparar.
+    if (numero_smn and region_smn
+            and fase in ("futura", "en_curso") and dice_frente
+            and not re.search(r"viento|norte|chamarra|aseguren|"
+                              r"descenso|baja la temperatura|frio",
+                              norm)):
+        motivos.append(
+            "el SMN/CONAGUA confirma el frente para "
+            "Veracruz/Tamaulipas y los datos locales dicen que "
+            f"viene/entra, pero el texto no avisa el viento del "
+            "norte ni el descenso ni qué preparar")
+
+    # --- Afirmaciones por oración contra los datos ---
+    oraciones = [o for o in re.split(r"[.!?\n]+", norm) if o.strip()]
+    for oracion in oraciones:
+        rels = _alcance_oracion(ctx, oracion)
+        dias = _dias_alcance(ctx, rels)
+        dias_smn = [ctx['dias_smn'][r] for r in rels
+                    if r in (ctx.get('dias_smn') or {})]
+        fuente = ctx.get('fuente', "")
+
+        # Lluvia negada vs lluvia importante en el alcance.
+        if re.search(r"sin lluvia|no llovera|no va a llover|"
+                     r"no se espera lluvia|no habra lluvia|"
+                     r"dia seco|sin precipitaciones|"
+                     r"no llovera nada", oracion):
+            if any(_lluvia_importante(d) for d in dias) or \
+                    any((m.get('prec') or 0) >= 5
+                        or (m.get('probprec') or 0) >= 70
+                        for m in dias_smn) or \
+                    _evento_en(ctx, rels, ("lluvia_fuerte",
+                                           "lluvia_importante",
+                                           "tormenta")):
+                motivos.append(
+                    "dice que no lloverá pero los datos del periodo "
+                    "que menciona traen lluvia importante; corrige "
+                    "y avisa la lluvia")
+        # Lluvia fuerte / tormenta / granizo sin respaldo.
+        if re.search(r"lluvia (muy )?fuerte|lluvia intensa|"
+                     r"mucha lluvia|llovera mucho|aguacero|"
+                     r"chubascos fuertes", oracion):
+            if dias and not any(_lluvia_fuerte(d) for d in dias) \
+                    and not any((m.get('prec') or 0) >= 10
+                                for m in dias_smn) \
+                    and not _evento_en(ctx, rels, ("lluvia_fuerte",
+                                                   "lluvia_importante",
+                                                   "tormenta")) \
+                    and "lluvia intensa" not in fuente \
+                    and "lluvia fuerte" not in fuente:
+                motivos.append(
+                    "anuncia lluvia fuerte pero los datos del "
+                    "periodo no traen lluvia de esa fuerza")
+        if re.search(r"\btormenta", oracion) and not re.search(
+                r"sin tormenta|no habra tormenta", oracion):
+            codigos = [d.get('codigo') for d in dias]
+            if dias and not any(c is not None and c >= 95
+                                for c in codigos) \
+                    and not _evento_en(ctx, rels, ("tormenta",)) \
+                    and "tormenta" not in fuente:
+                motivos.append(
+                    "anuncia tormenta pero los datos no traen "
+                    "tormenta en ese periodo")
+        if "granizo" in oracion and not re.search(
+                r"sin granizo|no habra granizo", oracion):
+            codigos = [d.get('codigo') for d in dias]
+            if dias and not any(c in (96, 99) for c in codigos) \
+                    and not _evento_en(ctx, rels, ("granizo",)) \
+                    and "granizo" not in fuente:
+                motivos.append(
+                    "anuncia granizo pero los datos no traen granizo")
+        # Lluvia a secas sin respaldo alguno (no condicional).
+        if re.search(r"\bllovera\b|va a llover|lluvia casi segura|"
+                     r"se espera lluvia|habra lluvia", oracion) \
+                and not re.search(r"puede|podria|si llueve|por si",
+                                  oracion):
+            if dias and not any(_lluvia_alguna(d) for d in dias) \
+                    and "lluvia" not in fuente:
+                motivos.append(
+                    "asegura lluvia pero los datos del periodo no "
+                    "traen lluvia")
+
+        # Calma vs norte/viento fuerte; viento fuerte sin respaldo.
+        if re.search(r"viento (muy )?(tranquilo|calmo|leve)|"
+                     r"sin viento|no habra viento|sin norte|"
+                     r"no habra norte", oracion):
+            if any(_norte_fuerte(d) for d in dias) or \
+                    any((m.get('rafagas') or 0) >= 40
+                        and _es_norte(m.get('direccion'))
+                        for m in dias_smn) or \
+                    _evento_en(ctx, rels, ("norte", "viento_fuerte",
+                                           "frente_frio")):
+                motivos.append(
+                    "dice viento tranquilo/sin norte pero los datos "
+                    "traen viento fuerte del norte en ese periodo; "
+                    "avísalo en palabras y qué asegurar")
+        if re.search(r"viento muy fuerte|norte muy fuerte|"
+                     r"rafagas muy fuertes", oracion):
+            if dias and not any(_norte_fuerte(d, 45) for d in dias) \
+                    and fase not in ("futura", "en_curso") \
+                    and not _evento_en(ctx, rels, ("norte",
+                                                   "viento_fuerte")) \
+                    and not fenomenos_smn.get('norte'):
+                motivos.append(
+                    "anuncia viento muy fuerte pero los datos no "
+                    "traen viento de esa fuerza en ese periodo")
+        elif re.search(r"viento fuerte|norte fuerte|"
+                       r"viento fuerte del norte", oracion):
+            if dias and not any(_norte_fuerte(d) for d in dias) \
+                    and fase not in ("futura", "en_curso") \
+                    and not _evento_en(ctx, rels, ("norte",
+                                                   "viento_fuerte",
+                                                   "frente_frio")) \
+                    and not fenomenos_smn.get('norte') \
+                    and not any((m.get('rafagas') or 0) >= 35
+                                for m in dias_smn) \
+                    and "norte" not in fuente:
+                motivos.append(
+                    "anuncia viento fuerte del norte pero los datos "
+                    "no lo respaldan en ese periodo")
+
+        # Temperaturas citadas deben existir en los datos (±1).
+        grados = [int(g) for g in _PATRON_GRADOS.findall(oracion)]
+        for a, b in _PATRON_ENTRE.findall(oracion):
+            grados += [int(a), int(b)]
+        if grados:
+            permitidos = set()
+            for d in dias:
+                permitidos |= _temps_dia(d)
+            permitidos |= ctx.get('grados_fuente') or set()
+            permitidos_smn = set()
+            for m in dias_smn:
+                for clave in ('tmax', 'tmin'):
+                    if m.get(clave) is not None:
+                        permitidos_smn.add(round(m[clave]))
+            if permitidos:
+                for grado in grados:
+                    if not any(abs(grado - p) <= 1
+                               for p in permitidos) and not any(
+                            abs(grado - p) <= 2
+                            for p in permitidos_smn):
+                        motivos.append(
+                            f"cita {grado}° pero esa temperatura no "
+                            "está en los datos del periodo que "
+                            "menciona; usa solo los grados de los "
+                            "datos")
+
+        # Extremos y fenómenos especiales solo con respaldo.
+        if re.search(r"\bhelada|helara|bajo cero", oracion):
+            if dias and not any((d.get('tmin') or 99) <= 2
+                                for d in dias) \
+                    and "helada" not in fuente:
+                motivos.append(
+                    "anuncia helada pero las mínimas de los datos "
+                    "no bajan a eso")
+        if re.search(r"\bnieve|nevara|nevando", oracion) and not \
+                re.search(r"no nieva|no nevara|sin nieve|"
+                          r"no habra nieve|nieve es|error", oracion):
+            codigos = [d.get('codigo') for d in dias]
+            if dias and not any(c is not None and 71 <= c <= 86
+                                for c in codigos) \
+                    and not _evento_en(ctx, rels, ("nieve",)) \
+                    and "nieve" not in fuente:
+                motivos.append(
+                    "anuncia nieve pero los datos no traen nieve "
+                    "(en Tempoal eso sería error del modelo)")
+        if re.search(r"inundacion|se inunda|rio crecido|"
+                     r"desbord", oracion):
+            if not _evento_en(ctx, rels, ("rio", "inundacion",
+                                          "inundacion_pluvial")) \
+                    and "inundacion" not in fuente \
+                    and "rio" not in fuente:
+                motivos.append(
+                    "anuncia inundación/río crecido sin evento de "
+                    "río o inundación que lo respalde")
+        if re.search(r"calor extremo|ola de calor|mucho calor|"
+                     r"golpe de calor", oracion):
+            if dias and not any((d.get('tmax') or 0) >= 38
+                                for d in dias) \
+                    and not _evento_en(ctx, rels, ("calor_extremo",
+                                                   "calor")) \
+                    and "calor" not in fuente:
+                motivos.append(
+                    "anuncia calor extremo pero las máximas de los "
+                    "datos no llegan a eso")
+        if re.search(r"frio extremo|mucho frio|frio intenso|"
+                     r"helado", oracion):
+            if dias and not any((d.get('tmin') or 99) <= 10
+                                or (d.get('tmax') or 99) <= 18
+                                for d in dias) \
+                    and not _evento_en(ctx, rels, ("frio",
+                                                   "frente_frio")) \
+                    and "frio" not in fuente:
+                motivos.append(
+                    "anuncia frío extremo pero los datos no traen "
+                    "ese frío en ese periodo")
+        if re.search(r"\bniebla\b", oracion) and not re.search(
+                r"sin niebla|no habra niebla", oracion):
+            codigos = [d.get('codigo') for d in dias]
+            if dias and not any(c in (45, 48) for c in codigos) \
+                    and not _evento_en(ctx, rels, ("niebla",)) \
+                    and "niebla" not in fuente:
+                motivos.append(
+                    "anuncia niebla pero los datos no traen niebla")
+
+    # Omisión SMN: fenómeno confirmado en la región con respaldo
+    # local importante y el texto ni lo menciona.
+    hoy_manana = [ctx['dias'][r] for r in (0, 1) if r in ctx['dias']]
+    if smn_ok and region_smn and fenomenos_smn.get('lluvia') \
+            and any(_lluvia_importante(d) for d in hoy_manana) \
+            and not re.search(r"lluvia|llovera|paraguas|chubasco",
+                              norm):
+        motivos.append(
+            "el SMN/CONAGUA confirma lluvia para Veracruz/"
+            "Tamaulipas y los datos locales traen lluvia importante, "
+            "pero el texto no la menciona")
+    if smn_ok and region_smn and fenomenos_smn.get('norte') \
+            and any(_norte_fuerte(d) for d in hoy_manana) \
+            and not re.search(r"viento|norte|aseguren", norm):
+        motivos.append(
+            "el SMN/CONAGUA confirma evento de norte para la región "
+            "y los datos locales traen viento fuerte del norte, "
+            "pero el texto no lo avisa")
+
+    # Sin duplicados, en orden.
+    vistos, unicos = set(), []
+    for motivo in motivos:
+        if motivo not in vistos:
+            vistos.add(motivo)
+            unicos.append(motivo)
+    return unicos
+
+
+def prompt_correccion(prompt_original, texto_rechazado, motivos):
+    """Prompt de autocorrección: motivo concreto y reescribir."""
+    lista = "\n".join(f"- {m}" for m in motivos)
+    return (
+        prompt_original
+        + "\n\nTu texto anterior NO pasó la comprobación contra los "
+        "datos locales y el aviso oficial del SMN/CONAGUA, así que "
+        "no se publicó. Texto rechazado:\n«"
+        + str(texto_rechazado).strip()
+        + "»\nMotivos concretos:\n" + lista
+        + "\nReescribe el texto completo corrigiendo SOLO eso, con "
+        "los mismos datos de arriba. No inventes nada nuevo.")

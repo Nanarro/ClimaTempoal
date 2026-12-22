@@ -93,6 +93,37 @@ class TestFaseFrenteVigilancia(unittest.TestCase):
         self.assertTrue(_texto_publico_valido(bueno, "futura"))
         self.assertFalse(_texto_publico_valido(bueno, "pasada"))
 
+    def test_separar_antier_no_desplaza_indices(self):
+        from src.vigilancia import _separar_antier
+        fechas = ["2026-12-20", "2026-12-21", "2026-12-22",
+                  "2026-12-23", "2026-12-24"]
+        datos = {
+            "current": {"time": "2026-12-22T06:00"},
+            "daily": {"time": fechas,
+                      "temperature_2m_max": [30, 21, 20, 14, 15]},
+            "hourly": {"time": [f + "T00:00" for f in fechas]},
+        }
+        out = _separar_antier(datos)
+        # daily[0]=ayer, daily[1]=hoy como siempre en vigilancia
+        self.assertEqual(out["daily"]["time"][:2],
+                         ["2026-12-21", "2026-12-22"])
+        self.assertEqual(out["daily_previos"]["time"],
+                         ["2026-12-20", "2026-12-21"])
+        self.assertEqual(out["hourly"]["time"][0],
+                         "2026-12-21T00:00")
+
+    def test_validador_residual_y_otro_futuro(self):
+        bueno = ("Hoy sigue el aire frío que dejó el frente "
+                 "anterior y viene en camino el frente frío "
+                 "número 14 con viento fuerte del norte.")
+        self.assertTrue(_texto_publico_valido(
+            bueno, "futura", residual_previo=True))
+        self.assertFalse(_texto_publico_valido(bueno, "futura"))
+        solo_residual = ("Hoy se siente el aire frío que dejó el "
+                         "frente frío número 14 en Tempoal.")
+        self.assertFalse(_texto_publico_valido(
+            solo_residual, "futura", residual_previo=True))
+
     def test_frente_manana_no_es_ya_paso(self):
         # Evento de frente con fecha de mañana: el prompt debe decir
         # que viene en camino, no que ya pasó (error 22 dic).
@@ -106,7 +137,7 @@ class TestFaseFrenteVigilancia(unittest.TestCase):
         }]
         prompts = []
 
-        def falso_gemini(prompt, llave):
+        def falso_gemini(prompt, llave, *args, **kwargs):
             prompts.append(prompt)
             return ("Viene en camino el frente frío número 14 y "
                     "mañana empieza el cambio con viento fuerte del "
@@ -117,7 +148,7 @@ class TestFaseFrenteVigilancia(unittest.TestCase):
                 texto, ia = diagnosticar_con_ia(
                     eventos, datos_base(),
                     corroboracion={"frente_numero": 14})
-        self.assertEqual(ia, "Gemini")
+        self.assertEqual(ia, "IA verificada")
         self.assertIn("viene en camino", prompts[0])
         self.assertNotIn("YA PASÓ", prompts[0])
         self.assertIn("viene en camino", texto.lower())

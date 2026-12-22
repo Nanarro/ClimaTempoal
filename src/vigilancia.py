@@ -63,17 +63,56 @@ def obtener_datos_alerta(max_reintentos=3, timeout=20):
         ],
         "current": ["temperature_2m", "weather_code", "is_day"],
         "timezone": "America/Mexico_City",
-        "past_days": 1,
+        "past_days": 2,
         "forecast_days": 3,
     }
     for intento in range(1, max_reintentos + 1):
         try:
             r = requests.get(URL_API, params=params, timeout=timeout)
             r.raise_for_status()
-            return r.json()
+            return _separar_antier(r.json())
         except requests.RequestException as e:
             logger.warning(f"Alertas: intento {intento} falló: {e}")
     return None
+
+
+def _separar_antier(datos):
+    """
+    Con past_days=2 la respuesta trae antier, ayer, hoy, mañana y
+    pasado mañana. Todo el módulo asume daily[0]=ayer, daily[1]=hoy
+    (detectar_eventos, snapshot, diagnóstico): se aparta el pasado
+    completo en datos['daily_previos'] (antier+ayer, para la fase
+    del frente) y daily/hourly quedan desde ayer, como antes.
+    Corte por fecha (current.time), no por índice fijo; si la API
+    no trae antier, no se toca nada.
+    """
+    try:
+        hoy = ((datos.get("current") or {}).get("time") or "")[:10]
+        daily = datos.get("daily") or {}
+        tiempos = list(daily.get("time") or [])
+        if not hoy or hoy not in tiempos:
+            return datos
+        idx_hoy = tiempos.index(hoy)
+        if idx_hoy < 2:
+            return datos
+        ayer = tiempos[idx_hoy - 1]
+        datos["daily_previos"] = {
+            k: (v[:idx_hoy] if isinstance(v, list) else v)
+            for k, v in daily.items()}
+        datos["daily"] = {
+            k: (v[idx_hoy - 1:] if isinstance(v, list) else v)
+            for k, v in daily.items()}
+        hourly = datos.get("hourly") or {}
+        horas = list(hourly.get("time") or [])
+        corte = next((i for i, t in enumerate(horas)
+                      if str(t)[:10] >= ayer), len(horas))
+        if corte:
+            datos["hourly"] = {
+                k: (v[corte:] if isinstance(v, list) else v)
+                for k, v in hourly.items()}
+    except Exception as e:
+        logger.warning(f"Alertas: no se separó antier: {e}")
+    return datos
 
 
 def _es_norte(grados):
@@ -376,9 +415,11 @@ def _lluvia_pasada_y_pronosticada(datos, hoy):
     """
     (lluvia_ayer_mm o None, lluvia_pronosticada_3d_mm).
 
-    OJO con los índices: obtener_datos_alerta pide past_days=1, así
-    que daily[0]=ayer, daily[1]=hoy, daily[2]=mañana, daily[3]=pasado
-    mañana; el reporte diario (main) no pide pasado y daily[0]=hoy.
+    OJO con los índices: obtener_datos_alerta pide past_days=2 y
+    _separar_antier deja daily[0]=ayer, daily[1]=hoy, daily[2]=mañana,
+    daily[3]=pasado mañana (antier+ayer en daily_previos); el
+    reporte diario (main) deja daily[0]=hoy y el pasado en
+    daily_previos. En ambos, el pasado nunca desplaza los índices.
     Por eso se busca por FECHA, nunca por índice fijo: la suma de
     3 días es pronóstico (hoy+mañana+pasado mañana), no lluvia que
     ya cayó, y el texto público debe decirlo así.
@@ -524,6 +565,93 @@ URL_SMN_96H = (
 )
 
 
+# Web service oficial SMN (verificado con descarga real 22 dic 2026):
+# method=1 PronosticoPorMunicipiosGZ, JSON gz diario 4 días, ~318 KB
+# nacional, actualizado cada hora :15. Tempoal: ides=30 (Veracruz),
+# idmun=161, lat 21.5223 lon -98.3881. Campos: dloc, tmax, tmin,
+# prec, probprec, raf, velvien, dirvieng, desciel. method=3 horario
+# 48 h pesa 7.2 MB: no se baja de rutina, el diario basta como
+# segunda corroboración; el PDF 96 h sigue para frente/aviso.
+URL_SMN_MUNICIPAL = "https://smn.conagua.gob.mx/tools/GUI/webservices/?method=1"
+_SMN_MUNICIPAL_CACHE = {"cuando": None, "datos": None}
+
+
+def obtener_pronostico_smn_tempoal():
+    """
+    Pronóstico municipal oficial SMN de Tempoal (4 días) o None.
+
+    Cache en proceso y en /tmp (50 min) para no bajar el archivo
+    nacional a cada rato; solo se guarda Tempoal ya filtrado.
+    """
+    import gzip
+    import io
+    import json as _json
+    import os
+    import time as _time
+
+    ahora = _time.time()
+    cache = _SMN_MUNICIPAL_CACHE
+    if cache["datos"] and cache["cuando"] \
+            and ahora - cache["cuando"] < 50 * 60:
+        return cache["datos"]
+    ruta_cache = "/tmp/climatempoal-smn-municipal.json"
+    try:
+        if os.path.exists(ruta_cache) \
+                and ahora - os.path.getmtime(ruta_cache) < 50 * 60:
+            with open(ruta_cache, encoding="utf-8") as f:
+                datos = _json.load(f)
+            cache.update(cuando=ahora, datos=datos)
+            return datos
+    except Exception:
+        pass
+    try:
+        respuesta = requests.get(
+            URL_SMN_MUNICIPAL, timeout=60,
+            headers={"User-Agent": "Mozilla/5.0 ClimaTempoal"})
+        respuesta.raise_for_status()
+        registros = _json.loads(
+            gzip.decompress(respuesta.content).decode("utf-8"))
+    except Exception as e:
+        logger.warning(f"SMN municipal: no se pudo bajar ({e})")
+        return None
+    datos = {}
+    for r in registros:
+        if str(r.get("ides")) != "30" or str(r.get("idmun")) != "161":
+            continue
+        dloc = str(r.get("dloc") or "")
+        if len(dloc) < 8:
+            continue
+        fecha = f"{dloc[:4]}-{dloc[4:6]}-{dloc[6:8]}"
+
+        def _f(clave):
+            try:
+                return float(r.get(clave))
+            except (TypeError, ValueError):
+                return None
+
+        datos[fecha] = {
+            "tmax": _f("tmax"), "tmin": _f("tmin"),
+            "prec": _f("prec"), "probprec": _f("probprec"),
+            "rafagas": _f("raf"), "viento": _f("velvien"),
+            "direccion": _f("dirvieng"),
+            "desciel": r.get("desciel"),
+        }
+    if not datos:
+        logger.warning("SMN municipal: Tempoal (30/161) no vino "
+                       "en el archivo")
+        return None
+    cache.update(cuando=ahora, datos=datos)
+    try:
+        with open(ruta_cache, "w", encoding="utf-8") as f:
+            _json.dump(datos, f)
+    except Exception:
+        pass
+    logger.info("SMN municipal: pronóstico oficial de Tempoal "
+                f"listo ({len(datos)} días)")
+    return datos
+
+
+
 def corroborar_con_smn():
     """
     Corrobora con la fuente oficial: el Pronóstico Extendido a 96 h
@@ -582,6 +710,15 @@ def corroborar_con_smn():
         )
     except Exception as e:
         logger.warning(f"SMN: no se pudo corroborar: {e}")
+        municipal = obtener_pronostico_smn_tempoal()
+        if municipal:
+            return {"fuente": "SMN (CONAGUA), pronóstico municipal",
+                    "url": URL_SMN_MUNICIPAL, "numero_aviso": None,
+                    "fecha_aviso": None, "frente_numero": None,
+                    "menciona_veracruz": True,
+                    "menciona_tamaulipas": False,
+                    "menciona_region": True, "norte_rachas": None,
+                    "fenomenos": {}, "municipal": municipal}
         return None
 
     texto_norm = texto.replace("ﬁ", "fi").replace("ﬂ", "fl")
@@ -596,7 +733,25 @@ def corroborar_con_smn():
     norte = re.search(
         r"[Nn]orte[^.]{0,120}?(\d+)\s*a\s*(\d+)\s*km/h", texto_norm
     )
+    texto_min = texto_norm.lower()
+    fenomenos = {
+        "norte": bool(re.search(r"evento de norte|viento[^.]{0,40}norte",
+                                texto_min)),
+        "lluvia": "lluvia" in texto_min,
+        "frio": bool(re.search(r"ambiente fr[ií]o|descenso de "
+                               r"temperatura|masa de aire fr[ií]o",
+                               texto_min)),
+        "tormenta": "tormenta" in texto_min,
+        "granizo": "granizo" in texto_min,
+        "niebla": "niebla" in texto_min,
+        "calor": bool(re.search(r"ambiente caluroso|onda de calor",
+                                texto_min)),
+    }
     return {
+        "fenomenos": fenomenos,
+        "menciona_region": ("Veracruz" in texto_norm
+                            or "Tamaulipas" in texto_norm),
+        "municipal": obtener_pronostico_smn_tempoal(),
         "fuente": "SMN (CONAGUA), Pronóstico Extendido a 96 h",
         "url": URL_SMN_96H,
         "numero_aviso": aviso.group(1) if aviso else None,
@@ -623,15 +778,42 @@ def texto_corroboracion(corroboracion, eventos):
     return "Datos de Open-Meteo, corroborados con el aviso del SMN."
 
 
-def _texto_publico_valido(texto, fase_frente=None):
-    """Sin tecnicismos y sin contradecir la fase local del frente."""
+def _contexto_aviso(eventos, datos, corroboracion=None,
+                    fase_frente=None, residual_previo=False):
+    """Contexto de compuerta para avisos (daily[0]=ayer aquí)."""
+    from .verificacion import contexto_desde_datos
+    d = datos["daily"]
+    daily_desde_hoy = {k: (v[1:] if isinstance(v, list) else v)
+                       for k, v in d.items()}
+    previos = datos.get("daily_previos") or {
+        k: (v[:1] if isinstance(v, list) else v) for k, v in d.items()}
+    datos_ctx = dict(datos)
+    datos_ctx["daily"] = daily_desde_hoy
+    datos_ctx["daily_previos"] = previos
+    fase_info = None
+    if fase_frente:
+        fase_info = {"fase": fase_frente,
+                     "residual_previo": residual_previo}
+    return contexto_desde_datos(
+        datos=datos_ctx, corroboracion=corroboracion,
+        fase_info=fase_info, eventos=eventos,
+        fechas_permitidas=(daily_desde_hoy.get("time") or [])[:3],
+        rels_default=[0, 1])
+
+
+def _texto_publico_valido(texto, fase_frente=None,
+                          residual_previo=False, contexto=None):
+    """Compuerta completa si hay contexto; si no, tecnicismos+fase."""
     if not texto or len(texto.strip()) < 20:
         return False
+    if contexto is not None:
+        from .verificacion import verificar_texto
+        return not verificar_texto(texto, contexto)
     t = texto.lower()
     if re.search(
             r"km/h|hpa|\bmm\b|\d+\s*%|presión atmosférica|"
             r"modelo exagera|sensación|ráfagas de \d|m3/s|m³|caudal|"
-            r"glofas|índice uv", t):
+            r"glofas|índice uv|https?://|www\.", t):
         return False
     if fase_frente:
         import unicodedata
@@ -639,9 +821,26 @@ def _texto_publico_valido(texto, fase_frente=None):
             c for c in unicodedata.normalize("NFKD", t)
             if not unicodedata.combining(c))
         from .narrador import _fase_contradice_texto
-        if _fase_contradice_texto(normalizado, fase_frente):
+        if _fase_contradice_texto(normalizado, fase_frente,
+                                  residual_previo):
             return False
     return True
+
+
+
+def _lineas_smn_municipal(corroboracion):
+    municipal = (corroboracion or {}).get("municipal") or {}
+    if not municipal:
+        return ""
+    lineas = ["\nPronóstico oficial SMN municipal Tempoal:"]
+    for fecha in sorted(municipal)[:3]:
+        m = municipal[fecha]
+        lineas.append(
+            f"- {fecha}: máxima {m.get('tmax')}°, mínima "
+            f"{m.get('tmin')}°, lluvia {m.get('prec')} mm (prob. "
+            f"{m.get('probprec')}%), ráfagas {m.get('rafagas')} "
+            f"km/h, {m.get('desciel')}.")
+    return "\n".join(lineas) + "\n"
 
 
 def diagnosticar_con_ia(eventos, datos, corroboracion=None):
@@ -681,20 +880,42 @@ def diagnosticar_con_ia(eventos, datos, corroboracion=None):
                         and e.get("fecha") == fecha_manana
                         for e in eventos)
     fase_frente = None
-    if corroboracion and corroboracion.get("frente_numero"):
+    residual_previo = False
+    info_fase = None
+    if True:
+        # Serie completa antier..pasado mañana: daily_previos trae
+        # antier+ayer (o se arma con daily[0]=ayer si no vino).
+        from .narrador import determinar_fase_frente
+        daily_desde_hoy = {
+            k: (v[1:] if isinstance(v, list) else v)
+            for k, v in d.items()}
+        previos = datos.get("daily_previos") or {
+            k: (v[:1] if isinstance(v, list) else v)
+            for k, v in d.items()}
+        info_fase = determinar_fase_frente(
+            {"daily": daily_desde_hoy, "daily_previos": previos})
+        fase_frente = info_fase["fase"]
+        residual_previo = bool(info_fase.get("residual_previo"))
         if frente_hoy:
             fase_frente = "en_curso"
         elif frente_manana:
             fase_frente = "futura"
-        else:
-            from .narrador import determinar_fase_frente
-            daily_desde_hoy = {
-                k: (v[1:] if isinstance(v, list) else v)
-                for k, v in d.items()}
-            fase_frente = determinar_fase_frente(
-                {"daily": daily_desde_hoy})["fase"]
-        numero = corroboracion['frente_numero']
-        if fase_frente == "en_curso":
+        numero = (corroboracion or {}).get('frente_numero')
+        if not numero:
+            fase_frente_local = fase_frente
+            if corroboracion:
+                oficial = (
+                    "\nFuente oficial SMN: el aviso vigente no "
+                    "confirma un frente frío numerado; no lo llames "
+                    "frente frío ni pongas número, describe el "
+                    "viento y el frío en palabras.\n")
+            else:
+                oficial = (
+                    "\nSin corroboración del SMN/CONAGUA en esta "
+                    "corrida: no pongas número de frente ni cites "
+                    "al SMN.\n")
+            fase_frente = fase_frente_local
+        elif fase_frente == "en_curso":
             instruccion = (
                 "El frente entra hoy en Tempoal: viento fuerte del "
                 "norte en palabras y asegurar cosas sueltas. No digas "
@@ -705,7 +926,12 @@ def diagnosticar_con_ia(eventos, datos, corroboracion=None):
                 "El frente viene en camino y el cambio empieza "
                 "mañana: avisa desde hoy, viento fuerte del norte en "
                 "palabras, asegurar cosas sueltas y chamarra buena. "
-                "PROHIBIDO decir que ya pasó o que dejó aire frío.\n")
+                "PROHIBIDO decir que este frente ya pasó o que dejó "
+                "aire frío."
+                + (" Ojo: un frente anterior entró ayer o antier y "
+                   "hoy se siente su aire residual; puedes decir "
+                   "eso, pero este es otro que viene.\n"
+                   if residual_previo else "\n"))
         elif fase_frente == "pasada":
             instruccion = (
                 "OJO: el frente YA PASÓ; lo de hoy/mañana es el aire "
@@ -716,16 +942,18 @@ def diagnosticar_con_ia(eventos, datos, corroboracion=None):
                 "En Tempoal no hay señal local clara de fase: no "
                 "digas que ya pasó, que dejó aire frío ni que viene "
                 "en camino; describe solo los eventos detectados.\n")
-        oficial = (
-            f"\nFuente oficial SMN: el frente frío número {numero} "
-            "está confirmado en el país. " + instruccion
-        )
+        if numero:
+            oficial = (
+                f"\nFuente oficial SMN: el frente frío número {numero} "
+                "está confirmado en el país. " + instruccion
+            )
     prompt = (
         "Eres el meteorólogo de ClimaTempoal, para Tempoal, Veracruz "
         "(clima cálido, a unos 50 m sobre el nivel del mar; la nieve es "
         "prácticamente imposible ahí). Un sistema automático detectó "
         "estos eventos en el pronóstico de Open-Meteo:\n"
-        f"{lista}\n{oficial}\nDatos por día:\n" + "\n".join(resumen_dias) + "\n\n"
+        f"{lista}\n{oficial}" + _lineas_smn_municipal(corroboracion)
+        + "\nDatos por día:\n" + "\n".join(resumen_dias) + "\n\n"
         "Tu tarea: escribir UN solo párrafo legible para la gente "
         "común de Tempoal, como MeteoAlert. Primero diagnostica en "
         "silencio si es creíble o error del modelo (ej. nieve marcada "
@@ -740,32 +968,29 @@ def diagnosticar_con_ia(eventos, datos, corroboracion=None):
         "varía la forma de decirlo."
     )
 
-    from .narrador import llamar_gemini, llamar_groq
+    from .narrador import _generar_con_compuerta
+    from .verificacion import verificar_texto
 
-    llave_gemini = os.environ.get("GEMINI_API_KEY")
-    if llave_gemini:
-        try:
-            texto = llamar_gemini(prompt, llave_gemini)
-            if texto and _texto_publico_valido(texto, fase_frente):
-                return texto.strip()[:700], "Gemini"
-            if texto:
-                logger.warning("Alertas: diagnóstico inválido o contra "
-                               "la fase, reintenta Groq")
-        except Exception as e:
-            logger.warning(f"Alertas: Gemini no pudo diagnosticar: {e}")
-    llave_groq = os.environ.get("GROQ_API_KEY")
-    if llave_groq:
-        try:
-            texto = llamar_groq(prompt, llave_groq)
-            if texto and _texto_publico_valido(texto, fase_frente):
-                return texto.strip()[:700], "Groq"
-        except Exception as e:
-            logger.warning(f"Alertas: Groq no pudo diagnosticar: {e}")
+    ctx = _contexto_aviso(
+        eventos, datos, corroboracion, fase_frente,
+        residual_previo and fase_frente == "futura")
+    llave_gemini = os.environ.get("GEMINI_API_KEY") or ""
+    llave_groq = os.environ.get("GROQ_API_KEY") or ""
+    if not corroboracion:
+        logger.warning("Alertas: SMN/CONAGUA no corroboró; aviso "
+                       "sin número de frente")
+    # La compuerta comprueba contra datos locales + SMN antes de
+    # publicar; si la IA afirma algo falso reescribe con el motivo
+    # y si ambas fallan el aviso sale solo con eventos deterministas.
+    texto = _generar_con_compuerta(
+        prompt, llave_gemini, llave_groq, "Alertas",
+        lambda t: verificar_texto(t, ctx))
+    if texto:
+        return texto.strip()[:700], "IA verificada"
     return None, None
 
-
 def formatear_aviso(eventos, ahora=None, diagnostico=None, nombre_ia=None,
-                    corroboracion=None):
+                    corroboracion=None, contexto=None):
     """Un solo bloque legible para la gente, sin tecnicismos."""
     sev = max(e["severidad"] for e in eventos)
     icono = {1: "⚠️", 2: "🚨", 3: "🆘"}[sev]
@@ -774,7 +999,8 @@ def formatear_aviso(eventos, ahora=None, diagnostico=None, nombre_ia=None,
         lineas.append(f"<b>{ev['titulo']}.</b> {ev['detalle']}")
         lineas.append(f"👉 {ev['preparar']}")
         lineas.append("")
-    if diagnostico and _texto_publico_valido(diagnostico):
+    if diagnostico and _texto_publico_valido(
+            diagnostico, contexto=contexto):
         lineas.append(diagnostico.strip())
         lineas.append("")
     lineas.append(texto_corroboracion(corroboracion, eventos))
@@ -864,7 +1090,9 @@ def revisar_alertas(base_dir=None, ahora=None, enviar=True, datos=None,
                 a_enviar, datos, corroboracion
             )
             texto_aviso = formatear_aviso(
-                a_enviar, ahora, diagnostico, nombre_ia, corroboracion
+                a_enviar, ahora, diagnostico, nombre_ia, corroboracion,
+                contexto=_contexto_aviso(a_enviar, datos,
+                                         corroboracion)
             )
             # Sin enlace «Compártelo» en el texto público (decisión
             # de Genaro 2026-12-21: en Facebook parece sospechoso).

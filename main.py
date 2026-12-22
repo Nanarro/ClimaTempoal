@@ -134,6 +134,26 @@ def main():
     # entorno, pero se pasa explícita para que el flujo sea visible.
     groq_api_key = os.environ.get("GROQ_API_KEY")
 
+    # 2b2. Corroboración oficial SMN/CONAGUA una sola vez: aviso y
+    # frente del PDF 96 h + pronóstico municipal de Tempoal. La
+    # compuerta de verificación la usa en semana, día y alertas.
+    corroboracion_smn = None
+    try:
+        from src.vigilancia import corroborar_con_smn
+        corroboracion_smn = corroborar_con_smn()
+        if corroboracion_smn:
+            logger.info(
+                "✅ SMN corroborado: frente "
+                f"{corroboracion_smn.get('frente_numero')}, "
+                f"aviso {corroboracion_smn.get('numero_aviso')}, "
+                "municipal "
+                f"{bool(corroboracion_smn.get('municipal'))}")
+        else:
+            logger.warning("⚠️  SMN no respondió: textos sin número "
+                           "de frente")
+    except Exception as e:
+        logger.warning(f"⚠️  Sin corroboración SMN ({e})")
+
     # 2c. Narrativa semanal con Gemini (opcional, best-effort: sin llave
     # GEMINI_API_KEY o si la llamada falla, el reporte sigue sin la
     # sección semanal y nada se rompe)
@@ -158,17 +178,6 @@ def main():
     logger.info("\n📋 PASO 2d: Narrativa del día (Gemini, opcional)...")
     narrativa_dia = None
     try:
-        corroboracion_smn = None
-        try:
-            from src.vigilancia import corroborar_con_smn
-            corroboracion_smn = corroborar_con_smn()
-            if corroboracion_smn:
-                logger.info(
-                    "✅ SMN corroborado: frente "
-                    f"{corroboracion_smn.get('frente_numero')}, "
-                    f"aviso {corroboracion_smn.get('numero_aviso')}")
-        except Exception as e:
-            logger.warning(f"⚠️  Sin corroboración SMN ({e})")
         narrativa_dia = obtener_narrativa_dia(
             datos, ensemble=ensemble, groq_api_key=groq_api_key,
             corroboracion=corroboracion_smn)
