@@ -36,7 +36,9 @@ from src.narrador import (
     obtener_interpretacion_navidad,
     obtener_narrativa_dia,
     obtener_narrativa_semanal,
+    determinar_fase_frente,
     resumen_ensemble_hoy,
+    texto_respaldo_frente,
     validar_narrativa,
 )
 
@@ -989,6 +991,124 @@ class TestIntegracionMensajeGemini(unittest.TestCase):
         self.assertIsNotNone(mensaje)
         self.assertNotIn("Explicación de prueba.", mensaje)
         self.assertIn("Sin alertas meteorológicas", mensaje)
+
+
+
+def _datos_frente(tmax, tmin, prob, lluvia, rafagas, direcciones):
+    """Datos mínimos hoy+3 días para la fase del frente."""
+    fechas = ['2026-12-22', '2026-12-23', '2026-12-24', '2026-12-25']
+    return {
+        'daily': {
+            'time': fechas,
+            'temperature_2m_max': tmax,
+            'temperature_2m_min': tmin,
+            'precipitation_probability_max': prob,
+            'precipitation_sum': lluvia,
+            'wind_gusts_10m_max': rafagas,
+            'wind_direction_10m_dominant': direcciones,
+            'weather_code': [1, 2, 3, 3],
+            'sunrise': ['2026-12-22T07:01'] * 4,
+            'sunset': ['2026-12-22T18:12'] * 4,
+        },
+        'hourly': {'time': [], 'temperature_2m': [],
+                   'precipitation_probability': [],
+                   'wind_gusts_10m': [], 'wind_direction_10m': []},
+        'current': {'temperature_2m': 20, 'weather_code': 1},
+    }
+
+
+class TestFaseFrente(unittest.TestCase):
+    """Fase local del frente: futuro no es pasado (error 22 dic)."""
+
+    def _futuro(self):
+        # 22 dic 2026: hoy cálido y tranquilo, mañana empieza el
+        # cambio y el jueves cae la máxima con norte (frente 14).
+        return _datos_frente(
+            [29, 27, 19, 18], [19, 17, 13, 12], [0, 20, 40, 30],
+            [0, 0, 1, 0.5], [18, 38, 55, 40], [90, 350, 350, 350])
+
+    def test_frente_futuro_sin_lluvia_hoy(self):
+        info = determinar_fase_frente(self._futuro())
+        self.assertEqual(info['fase'], 'futura')
+        self.assertEqual(info['etiqueta_inicio'], 'mañana miércoles')
+        self.assertEqual(info['etiqueta_cambio'],
+                         'pasado mañana jueves')
+        prompt = construir_prompt_dia(
+            self._futuro(), corroboracion={'frente_numero': 14})
+        self.assertIn('viene en camino', prompt)
+        self.assertIn('todavía NO ha pasado', prompt)
+        self.assertNotIn('YA PASÓ por Tempoal', prompt)
+        respaldo = texto_respaldo_frente(
+            self._futuro(), {'frente_numero': 14})
+        self.assertIn('viene en camino el frente frío número 14',
+                      respaldo)
+        self.assertIn('mañana miércoles empieza el cambio', respaldo)
+        self.assertIn('Aseguren cosas sueltas', respaldo)
+
+    def test_validador_rechaza_dejo_cuando_viene(self):
+        texto_malo = ('Se siente agradable gracias al aire fresco que '
+                      'nos dejó el frente frío número 14.')
+        self.assertFalse(validar_narrativa(
+            texto_malo, ['2026-12-22'], fase_frente='futura'))
+        texto_bueno = ('Viene en camino el frente frío número 14 y '
+                       'mañana empieza el cambio, con viento fuerte '
+                       'del norte.')
+        self.assertTrue(validar_narrativa(
+            texto_bueno, ['2026-12-22', '2026-12-23'],
+            fase_frente='futura'))
+        # Sin mencionar el frente no hay aviso anticipado: se rechaza.
+        self.assertFalse(validar_narrativa(
+            'Hoy hace calor y mañana también, ropa fresca.',
+            ['2026-12-22'], fase_frente='futura'))
+
+    def test_frente_pasado_residual(self):
+        datos = _datos_frente(
+            [20, 21, 23, 25], [12, 13, 15, 17], [10, 0, 0, 0],
+            [0, 0, 0, 0], [25, 20, 15, 15], [350, 90, 90, 90])
+        info = determinar_fase_frente(datos)
+        self.assertEqual(info['fase'], 'pasada')
+        prompt = construir_prompt_dia(
+            datos, corroboracion={'frente_numero': 12})
+        self.assertIn('YA PASÓ por Tempoal', prompt)
+        self.assertFalse(validar_narrativa(
+            'Viene en camino el frente frío número 12.',
+            ['2026-12-22'], fase_frente='pasada'))
+        self.assertTrue(validar_narrativa(
+            'Hoy se siente el aire frío que dejó el frente frío '
+            'número 12, chamarra temprano.',
+            ['2026-12-22'], fase_frente='pasada'))
+
+    def test_frente_en_curso(self):
+        datos = _datos_frente(
+            [26, 19, 18, 20], [18, 13, 12, 14], [80, 40, 20, 10],
+            [8, 2, 0, 0], [55, 45, 30, 20], [350, 350, 350, 90])
+        info = determinar_fase_frente(datos)
+        self.assertEqual(info['fase'], 'en_curso')
+        prompt = construir_prompt_dia(
+            datos, corroboracion={'frente_numero': 14})
+        self.assertIn('está entrando HOY', prompt)
+        self.assertFalse(validar_narrativa(
+            'El aire frío que dejó el frente frío número 14 se '
+            'siente hoy.', ['2026-12-22'], fase_frente='en_curso'))
+        respaldo = texto_respaldo_frente(
+            datos, {'frente_numero': 14})
+        self.assertIn('Hoy entra el frente frío número 14', respaldo)
+
+    def test_narrativa_rechazada_cae_a_fallback_por_fase(self):
+        # Gemini y Groq dicen "dejó" con frente futuro: sale el
+        # fallback simple correcto, nunca el texto equivocado.
+        malo = ('Agradable gracias al aire fresco que nos dejó el '
+                'frente frío número 14.')
+        with patch.dict(os.environ, {'GEMINI_API_KEY': 'k',
+                                     'GROQ_API_KEY': 'g'}):
+            with patch('src.narrador.llamar_gemini',
+                       return_value=malo), \
+                 patch('src.narrador.llamar_groq',
+                       return_value=malo):
+                texto = obtener_narrativa_dia(
+                    self._futuro(), corroboracion={'frente_numero': 14})
+        self.assertIn('viene en camino', texto)
+        self.assertNotIn('dejó', texto)
 
 
 if __name__ == '__main__':

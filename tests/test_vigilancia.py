@@ -2,7 +2,8 @@ import unittest
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from src.vigilancia import detectar_eventos, formatear_aviso
+from src.vigilancia import (detectar_eventos, diagnosticar_con_ia,
+                            formatear_aviso, _texto_publico_valido)
 
 TZ = ZoneInfo("America/Mexico_City")
 
@@ -76,6 +77,50 @@ class TestVigilancia(unittest.TestCase):
         texto = formatear_aviso(ev, self.ahora)
         self.assertIn("AVISO", texto)
         self.assertIn("👉", texto)
+
+
+
+class TestFaseFrenteVigilancia(unittest.TestCase):
+    """El diagnóstico de avisos no asume que el frente ya pasó."""
+
+    def test_validador_por_fase(self):
+        malo = ("Se siente el aire frío que dejó el frente frío "
+                "número 14 en Tempoal.")
+        self.assertFalse(_texto_publico_valido(malo, "futura"))
+        self.assertFalse(_texto_publico_valido(malo, "en_curso"))
+        bueno = ("Viene en camino el frente frío número 14 y mañana "
+                 "empieza el cambio en Tempoal.")
+        self.assertTrue(_texto_publico_valido(bueno, "futura"))
+        self.assertFalse(_texto_publico_valido(bueno, "pasada"))
+
+    def test_frente_manana_no_es_ya_paso(self):
+        # Evento de frente con fecha de mañana: el prompt debe decir
+        # que viene en camino, no que ya pasó (error 22 dic).
+        import os
+        from unittest.mock import patch
+        eventos = [{
+            "tipo": "frente_frio", "fecha": "2026-12-15",
+            "severidad": 2, "titulo": "Frente frío mañana en Tempoal",
+            "detalle": "La máxima cae con viento fuerte del norte.",
+            "preparar": "Chamarra y asegurar cosas sueltas.",
+        }]
+        prompts = []
+
+        def falso_gemini(prompt, llave):
+            prompts.append(prompt)
+            return ("Viene en camino el frente frío número 14 y "
+                    "mañana empieza el cambio con viento fuerte del "
+                    "norte; aseguren cosas sueltas.")
+
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "k"}):
+            with patch("src.narrador.llamar_gemini", falso_gemini):
+                texto, ia = diagnosticar_con_ia(
+                    eventos, datos_base(),
+                    corroboracion={"frente_numero": 14})
+        self.assertEqual(ia, "Gemini")
+        self.assertIn("viene en camino", prompts[0])
+        self.assertNotIn("YA PASÓ", prompts[0])
+        self.assertIn("viene en camino", texto.lower())
 
 
 if __name__ == "__main__":
