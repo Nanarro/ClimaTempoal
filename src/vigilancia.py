@@ -623,15 +623,25 @@ def texto_corroboracion(corroboracion, eventos):
     return "Datos de Open-Meteo, corroborados con el aviso del SMN."
 
 
-def _texto_publico_valido(texto):
-    """Sin tecnicismos: nada de km/h, hPa, mm ni porcentajes."""
+def _texto_publico_valido(texto, fase_frente=None):
+    """Sin tecnicismos y sin contradecir la fase local del frente."""
     if not texto or len(texto.strip()) < 20:
         return False
     t = texto.lower()
-    return not re.search(
-        r"km/h|hpa|\bmm\b|\d+\s*%|presión atmosférica|"
-        r"modelo exagera|sensación|ráfagas de \d|m3/s|m³|caudal|"
-        r"glofas|índice uv", t)
+    if re.search(
+            r"km/h|hpa|\bmm\b|\d+\s*%|presión atmosférica|"
+            r"modelo exagera|sensación|ráfagas de \d|m3/s|m³|caudal|"
+            r"glofas|índice uv", t):
+        return False
+    if fase_frente:
+        import unicodedata
+        normalizado = "".join(
+            c for c in unicodedata.normalize("NFKD", t)
+            if not unicodedata.combining(c))
+        from .narrador import _fase_contradice_texto
+        if _fase_contradice_texto(normalizado, fase_frente):
+            return False
+    return True
 
 
 def diagnosticar_con_ia(eventos, datos, corroboracion=None):
@@ -659,16 +669,56 @@ def diagnosticar_con_ia(eventos, datos, corroboracion=None):
         f"- {ev['titulo']}: {ev['detalle']}" for ev in eventos
     )
     oficial = ""
-    hay_frente_hoy = any(e["tipo"] == "frente_frio" for e in eventos)
+    # Fase por fecha del evento y datos locales, nunca por descarte:
+    # antes, si no había frente HOY se asumía "ya pasó", falso cuando
+    # el frente entra mañana o pasado (error 22 dic 2026). Ojo: aquí
+    # daily[0] es ayer, daily[1] hoy y daily[2] mañana.
+    fecha_hoy = d["time"][1] if len(d["time"]) > 1 else None
+    fecha_manana = d["time"][2] if len(d["time"]) > 2 else None
+    frente_hoy = any(e["tipo"] == "frente_frio"
+                     and e.get("fecha") == fecha_hoy for e in eventos)
+    frente_manana = any(e["tipo"] == "frente_frio"
+                        and e.get("fecha") == fecha_manana
+                        for e in eventos)
+    fase_frente = None
     if corroboracion and corroboracion.get("frente_numero"):
+        if frente_hoy:
+            fase_frente = "en_curso"
+        elif frente_manana:
+            fase_frente = "futura"
+        else:
+            from .narrador import determinar_fase_frente
+            daily_desde_hoy = {
+                k: (v[1:] if isinstance(v, list) else v)
+                for k, v in d.items()}
+            fase_frente = determinar_fase_frente(
+                {"daily": daily_desde_hoy})["fase"]
+        numero = corroboracion['frente_numero']
+        if fase_frente == "en_curso":
+            instruccion = (
+                "El frente entra hoy en Tempoal: viento fuerte del "
+                "norte en palabras y asegurar cosas sueltas. No digas "
+                "que ya pasó, que dejó aire frío ni que apenas viene "
+                "en camino.\n")
+        elif fase_frente == "futura":
+            instruccion = (
+                "El frente viene en camino y el cambio empieza "
+                "mañana: avisa desde hoy, viento fuerte del norte en "
+                "palabras, asegurar cosas sueltas y chamarra buena. "
+                "PROHIBIDO decir que ya pasó o que dejó aire frío.\n")
+        elif fase_frente == "pasada":
+            instruccion = (
+                "OJO: el frente YA PASÓ; lo de hoy/mañana es el aire "
+                "frío que dejó, no otro frente ni un norte nuevo. No "
+                "digas que viene en camino.\n")
+        else:
+            instruccion = (
+                "En Tempoal no hay señal local clara de fase: no "
+                "digas que ya pasó, que dejó aire frío ni que viene "
+                "en camino; describe solo los eventos detectados.\n")
         oficial = (
-            f"\nFuente oficial SMN: el frente frío número "
-            f"{corroboracion['frente_numero']} está confirmado en la "
-            "región. "
-            + ("El frente entra hoy.\n" if hay_frente_hoy else
-               "OJO: el frente YA PASÓ; lo de mañana es el aire frío "
-               "que dejó, no otro frente ni un norte nuevo. No digas "
-               "que el frente traerá viento mañana.\n")
+            f"\nFuente oficial SMN: el frente frío número {numero} "
+            "está confirmado en el país. " + instruccion
         )
     prompt = (
         "Eres el meteorólogo de ClimaTempoal, para Tempoal, Veracruz "
@@ -696,18 +746,18 @@ def diagnosticar_con_ia(eventos, datos, corroboracion=None):
     if llave_gemini:
         try:
             texto = llamar_gemini(prompt, llave_gemini)
-            if texto and _texto_publico_valido(texto):
+            if texto and _texto_publico_valido(texto, fase_frente):
                 return texto.strip()[:700], "Gemini"
             if texto:
-                logger.warning("Alertas: diagnóstico con tecnicismos, "
-                               "reintenta Groq")
+                logger.warning("Alertas: diagnóstico inválido o contra "
+                               "la fase, reintenta Groq")
         except Exception as e:
             logger.warning(f"Alertas: Gemini no pudo diagnosticar: {e}")
     llave_groq = os.environ.get("GROQ_API_KEY")
     if llave_groq:
         try:
             texto = llamar_groq(prompt, llave_groq)
-            if texto and _texto_publico_valido(texto):
+            if texto and _texto_publico_valido(texto, fase_frente):
                 return texto.strip()[:700], "Groq"
         except Exception as e:
             logger.warning(f"Alertas: Groq no pudo diagnosticar: {e}")
