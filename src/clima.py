@@ -405,6 +405,44 @@ def obtener_datos_panorama(max_reintentos=3, timeout=20, hoy=None):
     return {'dias': dias}
 
 
+def _separar_dias_previos(data):
+    """
+    Separa antier/ayer de la respuesta con past_days=2.
+
+    Open-Meteo antepone el pasado a daily y hourly; si se dejara
+    así, daily[0] dejaría de ser hoy y se romperían tarjeta,
+    bloques, alertas y panorama. Aquí el pasado se mueve a
+    data['daily_previos'] (solo lo usa la fase del frente) y
+    daily/hourly quedan desde hoy, como siempre. La fecha de hoy
+    sale de current.time y todo se corta por fecha, no por índice
+    fijo: si la API no trae pasado, no se toca nada.
+    """
+    try:
+        hoy = ((data.get('current') or {}).get('time') or '')[:10]
+        daily = data.get('daily') or {}
+        tiempos = list(daily.get('time') or [])
+        if not hoy or hoy not in tiempos or tiempos[0] >= hoy:
+            return data
+        idx = tiempos.index(hoy)
+        data['daily_previos'] = {
+            k: (v[:idx] if isinstance(v, list) else v)
+            for k, v in daily.items()}
+        data['daily'] = {
+            k: (v[idx:] if isinstance(v, list) else v)
+            for k, v in daily.items()}
+        hourly = data.get('hourly') or {}
+        horas = list(hourly.get('time') or [])
+        corte = next((i for i, t in enumerate(horas)
+                      if str(t)[:10] >= hoy), len(horas))
+        if corte:
+            data['hourly'] = {
+                k: (v[corte:] if isinstance(v, list) else v)
+                for k, v in hourly.items()}
+    except Exception as e:
+        logger.warning(f"No se pudieron separar días previos: {e}")
+    return data
+
+
 def obtener_datos_climaticos(max_reintentos=3, timeout=20):
     """
     Obtiene datos meteorológicos de Open-Meteo con reintentos automáticos
@@ -458,6 +496,9 @@ def obtener_datos_climaticos(max_reintentos=3, timeout=20):
             "wind_speed_10m"
         ],
         "timezone": "America/Mexico_City",
+        # Antier y ayer para la fase del frente; _separar_dias_previos
+        # los aparta y daily[0] sigue siendo hoy en todo el sistema.
+        "past_days": 2,
         "forecast_days": 7
     }
     
@@ -474,6 +515,7 @@ def obtener_datos_climaticos(max_reintentos=3, timeout=20):
             campos_requeridos = ['current', 'hourly', 'daily']
             if not validar_datos_api(data, campos_requeridos):
                 raise ValueError("Datos incompletos en la respuesta")
+            data = _separar_dias_previos(data)
             
             logger.info("✅ Datos meteorológicos recibidos correctamente")
             logger.info(f"   📊 Pronóstico para {len(data['daily']['time'])} días")

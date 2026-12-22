@@ -28,6 +28,11 @@ import requests
 
 from .grafica_navidad import frase_rango_minima
 from .utils import logger, DIAS_ESP, obtener_hora_mexico
+from .verificacion import (
+    contexto_desde_alertas, contexto_desde_datos,
+    fase_contradice_texto as _fase_contradice_texto,
+    normalizar as _normalizar_verificacion,
+    prompt_correccion, verificar_texto)
 
 # Gemini 3.5 Flash-Lite: capa gratuita de Google AI Studio (sin
 # tarjeta; el bot hace hasta 4 llamadas al día, una por sección
@@ -101,7 +106,8 @@ def _num(valor, defecto=0):
         return defecto
 
 
-def construir_prompt(daily, ensemble_resumen=None):
+def construir_prompt(daily, ensemble_resumen=None,
+                     corroboracion=None):
     """
     Arma el prompt para Gemini (pura): los 7 días del pronóstico
     en forma compacta + las instrucciones de redacción.
@@ -162,6 +168,31 @@ def construir_prompt(daily, ensemble_resumen=None):
                     "frío residual se menciona solo después.")
                 break
 
+    if corroboracion and corroboracion.get('frente_numero'):
+        lineas.append(
+            "- Fuente oficial SMN (CONAGUA): frente frío número "
+            f"{corroboracion['frente_numero']} confirmado"
+            + (f", aviso {corroboracion['numero_aviso']}"
+               if corroboracion.get('numero_aviso') else "")
+            + ". Si lo mencionas, usa ese número exacto y respeta "
+            "el día de la caída de la lista.")
+    elif corroboracion:
+        lineas.append(
+            "- Fuente oficial SMN (CONAGUA): el aviso vigente no "
+            "confirma un frente frío numerado; no llames frente "
+            "frío a ningún descenso, descríbelo en palabras.")
+    else:
+        lineas.append(
+            "- Sin corroboración del SMN/CONAGUA en esta corrida: "
+            "no pongas número de frente.")
+    municipal = (corroboracion or {}).get('municipal') or {}
+    for fecha in sorted(municipal)[:4]:
+        m = municipal[fecha]
+        lineas.append(
+            f"- SMN municipal Tempoal {fecha}: máxima "
+            f"{m.get('tmax')}°, mínima {m.get('tmin')}°, lluvia "
+            f"{m.get('prec')} mm (prob. {m.get('probprec')}%), "
+            f"ráfagas {m.get('rafagas')} km/h, {m.get('desciel')}.")
     lineas.append("")
     lineas.append(
         "Eres el meteorólogo de Protección Civil de Tempoal. Escribe "
@@ -174,39 +205,13 @@ def construir_prompt(daily, ensemble_resumen=None):
     return "\n".join(lineas)
 
 
-# Afirmaciones de fase de frente en texto público. La fase real se
-# calcula con los datos locales (determinar_fase_frente); el texto
-# que la contradice se rechaza y se reintenta con el respaldo.
-_PATRON_FRENTE_PASADO = re.compile(
-    r"dejo el frente|aire (frio|fresco) que dejo|"
-    r"frente[^.]{0,40}ya paso|ya paso[^.]{0,40}frente|"
-    r"paso por tempoal|nos dejo el frente")
-_PATRON_FRENTE_FUTURO = re.compile(
-    r"viene en camino|en camino el frente|viene el frente|"
-    r"frente[^.]{0,40}(viene|llegara|se acerca|esta por llegar)|"
-    r"llegara el frente|se acerca el frente")
-
-
-def _fase_contradice_texto(normalizado, fase_frente):
-    """True si el texto afirma una fase de frente contraria a la real."""
-    if not fase_frente:
-        return False
-    dice_pasado = bool(_PATRON_FRENTE_PASADO.search(normalizado))
-    dice_futuro = bool(_PATRON_FRENTE_FUTURO.search(normalizado))
-    if fase_frente in ("futura", "en_curso", "sin_evidencia") and dice_pasado:
-        return True
-    if fase_frente in ("pasada", "en_curso") and dice_futuro:
-        return True
-    # Frente futuro/en curso: el aviso no es opcional; si el texto ni
-    # menciona el frente, se rechaza para que el respaldo (o el
-    # fallback simple) sí avise a tiempo.
-    if fase_frente in ("futura", "en_curso") and "frente" not in normalizado:
-        return True
-    return False
-
+# La fase de frente y la compuerta de afirmaciones viven en
+# src/verificacion.py (datos locales + SMN/CONAGUA). Aquí se
+# re-exporta _fase_contradice_texto por compatibilidad.
 
 def validar_narrativa(texto, fechas_ventana, publico=True,
-                      fase_frente=None):
+                      fase_frente=None, residual_previo=False,
+                      contexto=None):
     """
     Valida la narrativa de Gemini (pura): True si se puede publicar.
 
@@ -217,6 +222,9 @@ def validar_narrativa(texto, fechas_ventana, publico=True,
     Si una fecha no se puede verificar, se rechaza.
     """
     try:
+        if contexto is not None:
+            return not verificar_texto(texto, contexto,
+                                       publico=publico)
         if not texto or not str(texto).strip():
             return False
         texto = str(texto).strip()
@@ -234,10 +242,11 @@ def validar_narrativa(texto, fechas_ventana, publico=True,
         # número (corrección de Genaro 2026-12-15). El viento y la
         # presión se interpretan en palabras, no se listan.
         if publico and re.search(
-                r"km/h|hpa|\bmb\b|\bmm\b|presion|"
+                r"km/h|hpa|\bmb\b|\bmm\b|%|presion|https?://|www\.|"
                 r"rafagas? de \d|viento de \d", normalizado):
             return False
-        if publico and _fase_contradice_texto(normalizado, fase_frente):
+        if publico and _fase_contradice_texto(
+                normalizado, fase_frente, residual_previo):
             return False
         ventana = set()
         for fecha in (fechas_ventana or []):
@@ -500,31 +509,101 @@ def _llamar_modelo(prompt, llave, modelo, etiqueta, intentos):
     return None
 
 
-def obtener_narrativa_semanal(daily, ensemble=None, api_key=None,
-                              modelo=MODELO_GEMINI, groq_api_key=None):
-    """
-    Pide a Gemini la narrativa semanal (best-effort, nunca lanza
-    excepciones). Devuelve el texto validado o None.
 
-    La llave se toma del argumento o de GEMINI_API_KEY; sin llave no
-    hay llamada de red. Si Gemini falla por transporte, se intenta
-    una vez con Groq (`groq_api_key` o GROQ_API_KEY). Si la llamada
-    falla, la respuesta viene vacía o el texto no pasa la
-    validación, devuelve None y el reporte sigue sin la sección. La
-    llave nunca se registra en el log.
+def _generar_con_compuerta(prompt, llave, llave_groq, etiqueta,
+                           verificar, modelo=MODELO_GEMINI):
+    """
+    Genera texto IA con compuerta de verificación y autocorrección.
+
+    Ningún texto se publica sin comprobar lo que dice: Gemini ->
+    si no pasa, se le devuelve el motivo concreto y reintenta una
+    vez -> Groq con el motivo -> Groq reintenta una vez. Devuelve
+    el texto que pasó o None (el llamador pone fallback/sin texto).
+    """
+    motivos = []
+    texto_rechazado = None
+
+    def _intentar(llamar, prompt_actual, nombre):
+        nonlocal motivos, texto_rechazado
+        try:
+            texto = llamar(prompt_actual)
+        except Exception as e:
+            logger.warning(f"🤖 {etiqueta}: {nombre} falló ({e})")
+            return None
+        if not texto:
+            return None
+        motivos = verificar(texto) or []
+        if not motivos:
+            logger.info(f"✅ {etiqueta}: texto verificado contra "
+                        f"datos y SMN ({nombre})")
+            return texto.strip()
+        texto_rechazado = texto
+        logger.warning(
+            f"🤖 {etiqueta}: {nombre} no pasó la comprobación, "
+            "no se publica. Motivos: " + "; ".join(motivos))
+        return None
+
+    def _prompt_correccion():
+        return prompt_correccion(prompt, texto_rechazado, motivos)
+
+    if llave:
+        texto = _intentar(
+            lambda pr: llamar_gemini(pr, llave, modelo,
+                                     etiqueta=etiqueta,
+                                     groq_api_key=""),
+            prompt, "Gemini")
+        if texto:
+            return texto
+        if texto_rechazado:
+            texto = _intentar(
+                lambda pr: llamar_gemini(pr, llave, modelo,
+                                         etiqueta=etiqueta,
+                                         groq_api_key=""),
+                _prompt_correccion(), "Gemini (autocorrección)")
+            if texto:
+                return texto
+    if llave_groq:
+        prompt_groq = (_prompt_correccion() if texto_rechazado
+                       else prompt)
+        texto = _intentar(
+            lambda pr: llamar_groq(pr, llave_groq, etiqueta=etiqueta),
+            prompt_groq, "Groq")
+        if texto:
+            return texto
+        if texto_rechazado:
+            texto = _intentar(
+                lambda pr: llamar_groq(pr, llave_groq,
+                                       etiqueta=etiqueta),
+                _prompt_correccion(), "Groq (autocorrección)")
+            if texto:
+                return texto
+    return None
+
+
+def obtener_narrativa_semanal(daily, ensemble=None, api_key=None,
+                              modelo=MODELO_GEMINI, groq_api_key=None,
+                              corroboracion=None):
+    """
+    Narrativa semanal con compuerta: el texto se comprueba contra
+    los 7 días de datos y la corroboración SMN/CONAGUA antes de
+    publicarse; si afirma algo falso, la IA reescribe con el
+    motivo (Gemini, luego Groq). Sin texto verificado, None.
     """
     try:
         llave = (api_key or os.environ.get("GEMINI_API_KEY") or "").strip()
-        if not llave:
+        llave_groq = (groq_api_key
+                      or os.environ.get("GROQ_API_KEY") or "").strip()
+        if not llave and not llave_groq:
             logger.info("🤖 Narrador: sin llave GEMINI_API_KEY, "
                         "se omite la sección semanal")
             return None
-        llave_groq = (groq_api_key
-                      or os.environ.get("GROQ_API_KEY") or "").strip()
         if not (daily or {}).get('time'):
             logger.warning("🤖 Narrador: sin datos diarios, se omite")
             return None
-
+        if not corroboracion:
+            logger.warning("🤖 Narrador semanal: sin corroboración "
+                           "SMN/CONAGUA; el texto no podrá citar "
+                           "número de frente")
         ensemble_resumen = None
         if ensemble is not None:
             try:
@@ -532,20 +611,16 @@ def obtener_narrativa_semanal(daily, ensemble=None, api_key=None,
             except Exception as e:
                 logger.warning("🤖 Narrador: sin resumen de ensemble "
                                f"({e})")
-
-        prompt = construir_prompt(daily, ensemble_resumen)
-        texto = llamar_gemini(prompt, llave, modelo, etiqueta="Narrador",
-                              groq_api_key=llave_groq)
-        if not texto:
-            logger.warning("🤖 Narrador: sin texto de Gemini, se omite")
-            return None
-        fechas = (daily or {}).get('time') or []
-        if validar_narrativa(texto, fechas):
-            logger.info("✅ Narrador: narrativa semanal lista")
-            return texto.strip()
-        logger.warning("🤖 Narrador: la narrativa no pasó la "
-                       "validación, se omite")
-        return None
+        prompt = construir_prompt(daily, ensemble_resumen,
+                                  corroboracion=corroboracion)
+        ctx = contexto_desde_datos(
+            daily=daily, corroboracion=corroboracion,
+            fase_info=determinar_fase_frente({'daily': daily}),
+            fechas_permitidas=(daily.get('time') or [])[:7],
+            rels_default=list(range(min(7, len(daily.get('time') or [])))))
+        return _generar_con_compuerta(
+            prompt, llave, llave_groq, "Narrador semanal",
+            lambda texto: verificar_texto(texto, ctx), modelo=modelo)
     except Exception as e:
         logger.warning(f"🤖 Narrador: error inesperado ({e})")
         return None
@@ -621,9 +696,56 @@ def _etiqueta_dia_relativo(daily, indice):
             nombre = DIAS_ESP.get(dt.strftime("%A"), "").lower()
         except (ValueError, TypeError):
             nombre = ""
-    base = {0: "hoy", 1: "mañana", 2: "pasado mañana"}.get(
-        indice, f"en {indice} días")
+    base = {-2: "antier", -1: "ayer", 0: "hoy", 1: "mañana",
+            2: "pasado mañana"}.get(indice, f"en {indice} días")
     return f"{base} {nombre}".strip()
+
+
+def _serie_frente(datos):
+    """
+    Serie diaria relativa a hoy: dict {-2: fila, -1: fila, 0..2: fila}.
+
+    Acepta tres formas sin romper índices del resto del sistema:
+    - datos['daily'] desde hoy (daily[0]=hoy) + datos['daily_previos']
+      con antier y ayer (lo que separa clima/vigilancia al pedir
+      past_days=2, para que daily[0] siga siendo hoy en todo).
+    - datos['daily'] incluyendo pasado, si datos['fecha_hoy'] o
+      datos['current']['time'] dice qué fecha es hoy: se busca por
+      fecha, nunca por índice fijo.
+    - daily pelón desde hoy, sin previos (compatibilidad).
+    """
+    datos = datos or {}
+    daily = datos.get('daily') or datos
+    tiempos = list(daily.get('time') or [])
+    hoy = datos.get('fecha_hoy') or (
+        (datos.get('current') or {}).get('time') or '')[:10]
+    idx_hoy = tiempos.index(hoy) if hoy and hoy in tiempos else 0
+    serie = {}
+    for rel in range(-2, 3):
+        i = idx_hoy + rel
+        if 0 <= i < len(tiempos):
+            serie[rel] = (daily, i)
+    previos = datos.get('daily_previos') or datos.get('previos') or {}
+    if isinstance(previos, list):
+        previos = {k: [f.get(k) for f in previos]
+                   for k in ('time', 'temperature_2m_max',
+                             'temperature_2m_min',
+                             'precipitation_probability_max',
+                             'precipitation_sum',
+                             'wind_gusts_10m_max',
+                             'wind_direction_10m_dominant')}
+    tiempos_prev = list(previos.get('time') or [])
+    fecha_hoy = tiempos[idx_hoy] if idx_hoy < len(tiempos) else hoy
+    for i, fecha in enumerate(tiempos_prev):
+        rel = None
+        try:
+            rel = (datetime.strptime(fecha, "%Y-%m-%d")
+                   - datetime.strptime(fecha_hoy, "%Y-%m-%d")).days
+        except (ValueError, TypeError):
+            rel = i - len(tiempos_prev)
+        if rel in (-2, -1):
+            serie[rel] = (previos, i)
+    return serie, daily, idx_hoy
 
 
 def determinar_fase_frente(datos):
@@ -631,54 +753,86 @@ def determinar_fase_frente(datos):
     Fase local de un frente frío corroborado, por datos de Tempoal.
 
     El SMN confirma que el frente existe en el país, pero NO dice si
-    ya pasó por Tempoal: eso se decide con el pronóstico local de
-    hoy, mañana y pasado mañana (caída de máxima, norte, lluvia).
+    ya pasó por Tempoal: eso se decide con la serie local de antier,
+    ayer, hoy, mañana y pasado mañana (caída de máxima, norte,
+    lluvia). Sin ayer/antier un día frío tranquilo post-frente
+    quedaba sin evidencia y un residual podía confundirse.
 
     - "futura": hoy tranquilo/cálido y mañana o pasado hay caída
-      fuerte con norte o lluvia de frente (caso 22 dic 2026: el
-      frente 14 venía en camino y el texto dijo que ya había
-      dejado aire fresco).
+      fuerte con norte o lluvia de frente (caso 22 dic 2026).
+      Si además un frente entró ayer/antier, residual_previo=True:
+      se avisa el que viene sin negar el aire residual de hoy.
     - "en_curso": hoy ya hay norte/lluvia de frente y el cambio
       fuerte sigue mañana, o hoy entra sin ser aún día frío.
-    - "pasada": hoy fresco/frío, sin cambio futuro: aire residual.
-    - "sin_evidencia": hoy cálido y tranquilo sin cambio en 2 días;
-      no se puede afirmar que pasó ni que viene.
+    - "pasada": entrada con caída/norte/lluvia ayer o antier y hoy
+      residual, u hoy fresco/frío sin cambio futuro.
+    - "sin_evidencia": sin entrada previa, hoy cálido y tranquilo
+      y sin cambio en 2 días; no se afirma que pasó ni que viene.
 
-    Devuelve dict con fase, índice/fecha/etiqueta del cambio y del
-    inicio, y máximas de hoy y del cambio. Pura, nunca lanza.
+    Devuelve dict con fase, residual_previo, etiqueta de la entrada
+    previa, índice/fecha/etiqueta del cambio y del inicio, y
+    máximas de antier/ayer/hoy/cambio. Pura, nunca lanza.
     """
+    vacio = {"fase": "sin_evidencia", "indice_cambio": None,
+             "indice_inicio": None, "fecha_cambio": None,
+             "etiqueta_inicio": None, "etiqueta_cambio": None,
+             "tmax_hoy": None, "tmax_cambio": None,
+             "tmin_cambio": None, "residual_previo": False,
+             "etiqueta_entrada_previa": None,
+             "tmax_ayer": None, "tmax_antier": None}
     try:
         datos = datos or {}
-        daily = datos.get('daily') or datos
+        serie, daily, idx_hoy = _serie_frente(datos)
         hourly = datos.get('hourly') or {}
-        tmax = [_valor_dia(daily, 'temperature_2m_max', i)
-                for i in range(3)]
-        tmin = [_valor_dia(daily, 'temperature_2m_min', i)
-                for i in range(3)]
 
-        def senal(i):
-            rafaga = _valor_dia(daily, 'wind_gusts_10m_max', i) or 0
-            direccion = _valor_dia(
-                daily, 'wind_direction_10m_dominant', i)
-            prob = _valor_dia(
-                daily, 'precipitation_probability_max', i) or 0
-            lluvia = _valor_dia(daily, 'precipitation_sum', i) or 0
+        def valor(rel, clave):
+            if rel not in serie:
+                return None
+            d, i = serie[rel]
+            return _valor_dia(d, clave, i)
+
+        tmax = {rel: valor(rel, 'temperature_2m_max')
+                for rel in range(-2, 3)}
+        tmin = {rel: valor(rel, 'temperature_2m_min')
+                for rel in range(-2, 3)}
+
+        def senal(rel):
+            rafaga = valor(rel, 'wind_gusts_10m_max') or 0
+            direccion = valor(rel, 'wind_direction_10m_dominant')
+            prob = valor(rel, 'precipitation_probability_max') or 0
+            lluvia = valor(rel, 'precipitation_sum') or 0
             norte = _es_norte_dir(direccion) and rafaga >= 35
-            lluvia_frente = prob >= 50 and lluvia >= 2
+            # En días pasados la lluvia ya cayó: el acumulado manda,
+            # la probabilidad de ese día ya no dice nada.
+            lluvia_frente = lluvia >= 2 and (prob >= 50 or rel < 0)
             return norte or lluvia_frente
 
-        rafagas_hoy = [r for r in (hourly.get('wind_gusts_10m') or [])[:24]
-                       if r is not None]
-        dirs_hoy = (hourly.get('wind_direction_10m') or [])[:24]
+        # Hourly de hoy: solo si hourly empieza hoy (si trae pasado,
+        # se busca el tramo de la fecha de hoy por su time).
+        horas = list(hourly.get('time') or [])
+        fecha_hoy = (daily.get('time') or [None])[idx_hoy] \
+            if idx_hoy < len(daily.get('time') or []) else None
+        idx_h = [i for i, t in enumerate(horas)
+                 if fecha_hoy and str(t)[:10] == fecha_hoy] or \
+            list(range(min(24, len(horas))))
+        rafagas_hoy = [(hourly.get('wind_gusts_10m') or [None] * 999)[i]
+                       if i < len(hourly.get('wind_gusts_10m') or [])
+                       else None for i in idx_h]
+        dirs_hoy = [(hourly.get('wind_direction_10m') or [None] * 999)[i]
+                    if i < len(hourly.get('wind_direction_10m') or [])
+                    else None for i in idx_h]
         probs_hoy = [p for p in
-                     (hourly.get('precipitation_probability') or [])[:24]
+                     [(hourly.get('precipitation_probability')
+                       or [None] * 999)[i]
+                      if i < len(hourly.get('precipitation_probability')
+                                 or []) else None for i in idx_h]
                      if p is not None]
         norte_hoy_horario = any(
             _es_norte_dir(dirs_hoy[i]) and (rafagas_hoy[i] or 0) >= 40
             for i in range(min(len(dirs_hoy), len(rafagas_hoy))))
         hoy_senal = bool(senal(0) or norte_hoy_horario
                          or (probs_hoy and max(probs_hoy) >= 60
-                             and (_valor_dia(daily, 'precipitation_sum', 0)
+                             and (valor(0, 'precipitation_sum')
                                   or 0) >= 2))
 
         cambio = None
@@ -698,46 +852,89 @@ def determinar_fase_frente(datos):
             or (tmin[0] is not None and tmin[0] <= 15
                 and (tmax[0] is None or tmax[0] <= 26)))
 
+        # Entrada ayer/antier: caída contra el día anterior con
+        # norte o lluvia ese día (o caída seca muy fuerte), y hoy
+        # sin rebote cálido completo. Antier no tiene día previo en
+        # la serie: basta día frío con señal y ayer/hoy frescos.
+        entrada_previa = None
+        for rel in (-1, -2):
+            if tmax[rel] is None:
+                continue
+            caida = (tmax[rel - 1] - tmax[rel]
+                     if rel - 1 in tmax and tmax[rel - 1] is not None
+                     else None)
+            rebote = (tmax[0] is not None
+                      and tmax[0] >= tmax[rel] + 6
+                      and not hoy_fresco)
+            if rebote:
+                continue
+            if caida is not None:
+                if (caida >= 4 and senal(rel)) or caida >= 7:
+                    entrada_previa = rel
+                    break
+            elif senal(rel) and tmax[rel] <= 24 and (
+                    hoy_fresco or (tmax[-1] is not None
+                                   and tmax[-1] <= 25)):
+                entrada_previa = rel
+                break
+
         if cambio is not None and hoy_senal:
             fase = "en_curso"
         elif cambio is not None:
             fase = "futura"
         elif hoy_senal and not hoy_fresco:
             fase = "en_curso"
+        elif entrada_previa is not None:
+            fase = "pasada"
         elif hoy_fresco:
             fase = "pasada"
         else:
             fase = "sin_evidencia"
 
-        # El cambio puede empezar la víspera (tarde-noche) aunque la
-        # caída fuerte de máxima se vea al día siguiente.
         inicio = cambio
         if cambio == 2 and (senal(1) or (
                 tmax[0] is not None and tmax[1] is not None
                 and tmax[0] - tmax[1] >= 2)):
             inicio = 1
         tiempos = daily.get('time') or []
+
+        def etiqueta(rel):
+            if rel is None or rel not in serie:
+                return None
+            d, i = serie[rel]
+            base = {-2: "antier", -1: "ayer", 0: "hoy",
+                    1: "mañana", 2: "pasado mañana"}.get(rel, "")
+            nombre = ""
+            t = (d.get('time') or [])
+            if i < len(t):
+                try:
+                    dt = datetime.strptime(t[i], "%Y-%m-%d")
+                    nombre = DIAS_ESP.get(
+                        dt.strftime("%A"), "").lower()
+                except (ValueError, TypeError):
+                    nombre = ""
+            return f"{base} {nombre}".strip()
+
         return {
             "fase": fase,
             "indice_cambio": cambio,
             "indice_inicio": inicio,
-            "fecha_cambio": (tiempos[cambio]
+            "fecha_cambio": (tiempos[idx_hoy + cambio]
                              if cambio is not None
-                             and cambio < len(tiempos) else None),
-            "etiqueta_inicio": (_etiqueta_dia_relativo(daily, inicio)
-                                if inicio is not None else None),
-            "etiqueta_cambio": (_etiqueta_dia_relativo(daily, cambio)
-                                if cambio is not None else None),
+                             and idx_hoy + cambio < len(tiempos)
+                             else None),
+            "etiqueta_inicio": etiqueta(inicio),
+            "etiqueta_cambio": etiqueta(cambio),
             "tmax_hoy": tmax[0],
             "tmax_cambio": tmax[cambio] if cambio is not None else None,
             "tmin_cambio": tmin[cambio] if cambio is not None else None,
+            "residual_previo": entrada_previa is not None,
+            "etiqueta_entrada_previa": etiqueta(entrada_previa),
+            "tmax_ayer": tmax[-1],
+            "tmax_antier": tmax[-2],
         }
     except Exception:
-        return {"fase": "sin_evidencia", "indice_cambio": None,
-                "indice_inicio": None, "fecha_cambio": None,
-                "etiqueta_inicio": None, "etiqueta_cambio": None,
-                "tmax_hoy": None, "tmax_cambio": None,
-                "tmin_cambio": None}
+        return vacio
 
 
 def texto_respaldo_frente(datos, corroboracion, fase_info=None):
@@ -760,7 +957,16 @@ def texto_respaldo_frente(datos, corroboracion, fase_info=None):
         cuando = (f"desde {inicio} empieza el cambio"
                   if inicio != cambio else
                   f"{inicio} empieza el cambio")
+        previo = ("Hoy sigue el aire frío que dejó el frente "
+                  "anterior. " if info.get("residual_previo") else "")
         return (
+            previo +
+            f"Ojo: viene en camino otro frente frío, el número "
+            f"{numero}, y {cuando}, con viento fuerte del norte y "
+            f"descenso de temperatura hacia {cambio}{frio}. "
+            "Aseguren cosas sueltas y tengan chamarra buena a la "
+            "mano."
+            if info.get("residual_previo") else
             f"Ojo: viene en camino el frente frío número {numero} y "
             f"{cuando}, con viento fuerte del norte y descenso de "
             f"temperatura hacia {cambio}{frio}. Aseguren cosas "
@@ -772,10 +978,12 @@ def texto_respaldo_frente(datos, corroboracion, fase_info=None):
             f"{frio}. Aseguren cosas sueltas y salgan con chamarra "
             "buena.")
     if fase == "pasada":
+        entrada = info.get("etiqueta_entrada_previa")
+        cuando = f" Entró {entrada}." if entrada else ""
         return (
             "Hoy se siente el aire frío que dejó el frente frío "
             f"número {numero}: ambiente fresco, ideal chamarra "
-            "temprano y en la noche.")
+            f"temprano y en la noche.{cuando}")
     return None
 
 
@@ -921,6 +1129,26 @@ def construir_prompt_dia(datos, ensemble=None, corroboracion=None):
     if confianza:
         lineas.append(f"- Confianza del pronóstico: {confianza}.")
 
+    # Ayer y antier: sin esto no se sabe si el frente ya entró y
+    # hoy es residual (pedido de Genaro, 22 dic 2026).
+    serie_prev, _d, _i = _serie_frente(datos)
+    for rel in (-2, -1):
+        if rel not in serie_prev:
+            continue
+        d_prev, i_prev = serie_prev[rel]
+        tmax_p = _valor_dia(d_prev, 'temperature_2m_max', i_prev)
+        if tmax_p is None:
+            continue
+        lluvia_p = _valor_dia(d_prev, 'precipitation_sum', i_prev)
+        rafaga_p = _valor_dia(d_prev, 'wind_gusts_10m_max', i_prev)
+        partes_p = [f"máxima {round(tmax_p)} °C"]
+        if lluvia_p:
+            partes_p.append(f"lluvia {round(lluvia_p)} mm")
+        if rafaga_p is not None:
+            partes_p.append(f"ráfagas hasta {round(rafaga_p)} km/h")
+        base_p = "Antier" if rel == -2 else "Ayer"
+        lineas.append(f"- {base_p}: " + ", ".join(partes_p) + ".")
+
     # Próximos dos días: sin esto el modelo no puede saber si un
     # frente corroborado viene en camino o ya pasó (error 22 dic).
     for i in (1, 2):
@@ -948,6 +1176,15 @@ def construir_prompt_dia(datos, ensemble=None, corroboracion=None):
         if fase == "futura":
             inicio = info.get("etiqueta_inicio") or "mañana"
             cambio = info.get("etiqueta_cambio") or inicio
+            residual = ""
+            if info.get("residual_previo"):
+                entrada = info.get("etiqueta_entrada_previa") or "ayer"
+                residual = (
+                    f" Ojo: un frente anterior entró {entrada} y hoy "
+                    "se siente su aire frío residual; puedes decir "
+                    "eso, pero el frente número "
+                    f"{numero} es OTRO que viene en camino: nunca "
+                    "digas que este ya pasó o ya dejó aire.")
             lineas.append(
                 "- Fuente oficial SMN (CONAGUA): el frente frío número "
                 f"{numero} viene en camino hacia Tempoal; todavía NO "
@@ -957,7 +1194,7 @@ def construir_prompt_dia(datos, ensemble=None, corroboracion=None):
                 f"número {numero}', di cuándo empieza el cambio, "
                 "viento fuerte del norte en palabras, asegurar cosas "
                 "sueltas y chamarra buena. PROHIBIDO decir que ya "
-                "pasó o que dejó aire frío/fresco.")
+                "pasó o que dejó aire frío/fresco." + residual)
         elif fase == "en_curso":
             lineas.append(
                 "- Fuente oficial SMN (CONAGUA): el frente frío número "
@@ -968,13 +1205,15 @@ def construir_prompt_dia(datos, ensemble=None, corroboracion=None):
                 "camino. El viento que describas es SOLO el de "
                 "Tempoal según los datos de arriba.")
         elif fase == "pasada":
+            entrada = info.get("etiqueta_entrada_previa")
+            cuando = f" Entró {entrada}." if entrada else ""
             lineas.append(
                 "- Fuente oficial SMN (CONAGUA): el frente frío número "
-                f"{numero} YA PASÓ por Tempoal. Lo de hoy es el aire "
-                "frío que dejó, NO el frente entrando: dilo así, por "
-                "ejemplo 'el aire frío que dejó el frente frío número "
-                f"{numero}'. Nunca digas que viene en camino o que va "
-                "a traer viento nuevo.")
+                f"{numero} YA PASÓ por Tempoal.{cuando} Lo de hoy es "
+                "el aire frío que dejó, NO el frente entrando: dilo "
+                "así, por ejemplo 'el aire frío que dejó el frente "
+                f"frío número {numero}'. Nunca digas que viene en "
+                "camino o que va a traer viento nuevo.")
         else:
             lineas.append(
                 "- Fuente oficial SMN (CONAGUA): hay un frente frío "
@@ -983,6 +1222,24 @@ def construir_prompt_dia(datos, ensemble=None, corroboracion=None):
                 "cambio en dos días. NO digas que ya pasó, que dejó "
                 "aire frío ni que viene en camino; describe solo el "
                 "clima de hoy en Tempoal.")
+    municipal = (corroboracion or {}).get('municipal') or {}
+    for fecha in sorted(municipal)[:3]:
+        m = municipal[fecha]
+        lineas.append(
+            f"- Pronóstico oficial SMN para Tempoal {fecha}: "
+            f"máxima {m.get('tmax')}°, mínima {m.get('tmin')}°, "
+            f"lluvia {m.get('prec')} mm (prob. "
+            f"{m.get('probprec')}%), ráfagas {m.get('rafagas')} "
+            f"km/h, {m.get('desciel')}.")
+    if corroboracion and not corroboracion.get('frente_numero'):
+        lineas.append(
+            "- Fuente oficial SMN (CONAGUA): el aviso vigente no "
+            "confirma un frente frío numerado; no llames frente "
+            "frío a ningún descenso, descríbelo en palabras.")
+    elif not corroboracion:
+        lineas.append(
+            "- Sin corroboración del SMN/CONAGUA en esta corrida: "
+            "no pongas número de frente ni cites al SMN.")
     lineas.append("")
     lineas.append(
         "Eres el meteorólogo de Protección Civil de Tempoal. Escribe "
@@ -1021,76 +1278,77 @@ def obtener_narrativa_dia(datos, ensemble=None, api_key=None,
                           permitir_respaldo_groq=True,
                           corroboracion=None):
     """
-    Pide a Gemini la narrativa del día (best-effort, nunca lanza
-    excepciones). Devuelve el párrafo validado o None.
-
-    La llave se toma del argumento o de GEMINI_API_KEY; sin llave no
-    hay llamada de red. Si Gemini falla por transporte, se intenta
-    una vez con Groq (`groq_api_key` o GROQ_API_KEY). La ventana de
-    validación es hoy, mañana y pasado mañana (para poder avisar un
-    frente que viene en camino con su fecha). Si hay frente
-    corroborado y la IA falla o contradice la fase local, sale el
-    fallback simple correcto por fase en vez de un texto equivocado
-    o de quedarse sin aviso.
+    Narrativa del día (caption diario y web) con compuerta: antes
+    de publicar se comprueba cada afirmación contra antier, ayer,
+    hoy, mañana y pasado mañana y contra el SMN/CONAGUA (aviso,
+    número de frente, región, fenómeno y pronóstico municipal de
+    Tempoal). Si no pasa, la IA reescribe con el motivo concreto
+    (Gemini, luego Groq); si ambas fallan, fallback simple por
+    fase verificado por construcción, o None.
     """
-    fase_info = (determinar_fase_frente(datos)
-                 if corroboracion and corroboracion.get('frente_numero')
-                 else None)
-    fase = fase_info["fase"] if fase_info else None
+    fase_info = determinar_fase_frente(datos)
+    fase = fase_info["fase"]
+    residual = bool(fase_info.get("residual_previo")
+                    and fase == "futura")
+    daily = (datos or {}).get('daily') or {}
+    tiempos = daily.get('time') or []
+
+    def _contexto():
+        rels = [0]
+        if fase in ("futura", "en_curso"):
+            rels += [1, 2]
+        if residual or fase == "pasada":
+            rels += [-2, -1]
+        fechas = []
+        serie, _d, idx_hoy = _serie_frente(datos)
+        for rel in rels:
+            if rel in serie:
+                d_rel, i_rel = serie[rel]
+                t_rel = d_rel.get('time') or []
+                if i_rel < len(t_rel):
+                    fechas.append(t_rel[i_rel])
+        return contexto_desde_datos(
+            datos=datos, corroboracion=corroboracion,
+            fase_info=fase_info, fechas_permitidas=fechas,
+            rels_default=rels)
 
     def _fallback():
         texto = texto_respaldo_frente(datos, corroboracion, fase_info)
         if texto:
+            motivos = verificar_texto(texto, _contexto())
+            if motivos:
+                logger.warning("🤖 Narrativa del día: ni el "
+                               "fallback pasó la comprobación "
+                               f"({'; '.join(motivos)}), se omite")
+                return None
             logger.info("🤖 Narrativa del día: fallback simple por "
-                        f"fase de frente ({fase})")
+                        f"fase de frente ({fase}), verificado")
         return texto
 
     try:
         llave = (api_key or os.environ.get("GEMINI_API_KEY") or "").strip()
-        if not llave:
-            logger.info("🤖 Narrativa del día: sin llave GEMINI_API_KEY, "
-                        "se omite")
-            return _fallback()
         llave_groq = ((groq_api_key
                        or os.environ.get("GROQ_API_KEY") or "").strip()
                       if permitir_respaldo_groq else "")
-        daily = (datos or {}).get('daily') or {}
-        if not daily.get('time'):
+        if not llave and not llave_groq:
+            logger.info("🤖 Narrativa del día: sin llave "
+                        "GEMINI_API_KEY, se omite")
+            return _fallback()
+        if not tiempos:
             logger.warning("🤖 Narrativa del día: sin datos diarios, "
                            "se omite")
             return None
+        if not corroboracion:
+            logger.warning("🤖 Narrativa del día: SMN/CONAGUA no "
+                           "corroboró; texto sin número de frente "
+                           "o fallback")
         prompt = construir_prompt_dia(datos, ensemble=ensemble,
                                       corroboracion=corroboracion)
-        texto = llamar_gemini(prompt, llave, modelo,
-                              etiqueta="Narrativa del día",
-                              groq_api_key=llave_groq)
-        if not texto:
-            logger.warning("🤖 Narrativa del día: sin texto de Gemini, "
-                           "se omite")
-            return _fallback()
-        # Solo con frente futuro/en curso se permite nombrar la
-        # fecha del cambio (mañana/pasado); el resto del año la
-        # narrativa del día sigue hablando solo de hoy.
-        fechas_ventana = (daily['time'][:3]
-                          if fase in ("futura", "en_curso")
-                          else daily['time'][:1])
-        if validar_narrativa(texto, fechas_ventana, fase_frente=fase):
-            logger.info("✅ Narrativa del día lista")
-            return texto.strip()
-        # Si Gemini metió tecnicismos o no pasó validación, Groq
-        # reintenta con las mismas reglas antes de rendirse.
-        if llave_groq:
-            logger.warning("🤖 Narrativa del día: Gemini no pasó "
-                           "validación, reintenta Groq")
-            texto_groq = llamar_groq(prompt, llave_groq,
-                                     etiqueta="Narrativa del día (Groq)")
-            if texto_groq and validar_narrativa(
-                    texto_groq, fechas_ventana, fase_frente=fase):
-                logger.info("✅ Narrativa del día lista (Groq)")
-                return texto_groq.strip()
-        logger.warning("🤖 Narrativa del día: el texto no pasó la "
-                       "validación, se omite")
-        return _fallback()
+        ctx = _contexto()
+        texto = _generar_con_compuerta(
+            prompt, llave, llave_groq, "Narrativa del día",
+            lambda t: verificar_texto(t, ctx), modelo=modelo)
+        return texto if texto else _fallback()
     except Exception as e:
         logger.warning(f"🤖 Narrativa del día: error inesperado ({e})")
         return _fallback()
@@ -1145,36 +1403,53 @@ def construir_prompt_navidad(distribucion):
     return "\n".join(lineas)
 
 
+def _motivos_navidad(texto, dist, fechas):
+    """Compuerta de Navidad: grados y % solo de la distribución."""
+    ctx = contexto_desde_alertas([], fechas_permitidas=fechas,
+                                 smn_intentado=False)
+    motivos = verificar_texto(texto, ctx, publico=False)
+    permitidos_grados, permitidos_pct = set(), set()
+    for etiqueta, pct in dist.get('distribucion') or []:
+        for n in __import__('re').findall(r"\d+", str(etiqueta)):
+            permitidos_grados.add(int(n))
+        if pct is not None:
+            permitidos_pct.add(int(round(float(pct))))
+    for clave in ('prob_frio', 'prob_muy_frio', 'prob_lluvia'):
+        if dist.get(clave) is not None:
+            permitidos_pct.add(int(round(float(dist[clave]))))
+    norm = _normalizar_verificacion(texto)
+    import re as _re
+    for g in _re.findall(r"(-?\d{1,2})\s*(?:°|grados?\b)", norm):
+        if permitidos_grados and not any(
+                abs(int(g) - x) <= 1 for x in permitidos_grados):
+            motivos.append(f"cita {g}° y ese grado no está en la "
+                           "distribución de Navidad")
+    for pct in _re.findall(r"(\d{1,3})\s*%", norm):
+        if permitidos_pct and int(pct) not in permitidos_pct:
+            motivos.append(f"cita {pct}% y ese porcentaje no está "
+                           "en la distribución de Navidad")
+    if "frente" in norm:
+        motivos.append("menciona un frente y la distribución no "
+                       "confirma ningún frente")
+    return motivos
+
+
 def obtener_interpretacion_navidad(datos_navidad, api_key=None,
                                    modelo=MODELO_GEMINI,
                                    groq_api_key=None):
-    """
-    Pide a Gemini la lectura de la gráfica de Navidad (best-effort,
-    nunca lanza excepciones). Devuelve 1-2 líneas validadas o None.
-
-    `datos_navidad` es el dict de distribucion_minima_navidad. La
-    ventana de validación son el 25 de diciembre y los días cercanos
-    (24 y 26). Si Gemini falla por transporte, se intenta una vez
-    con Groq (`groq_api_key` o GROQ_API_KEY). Sin datos, sin llave
-    o si la respuesta no pasa la validación, devuelve None.
-    """
+    """Lectura de Navidad con compuerta y autocorrección."""
     try:
         dist = datos_navidad or {}
         if not dist.get('distribucion'):
             logger.info("🤖 Navidad: sin datos de distribución, se omite")
             return None
         llave = (api_key or os.environ.get("GEMINI_API_KEY") or "").strip()
-        if not llave:
-            logger.info("🤖 Navidad: sin llave GEMINI_API_KEY, se omite")
-            return None
         llave_groq = (groq_api_key
                       or os.environ.get("GROQ_API_KEY") or "").strip()
-        prompt = construir_prompt_navidad(dist)
-        texto = llamar_gemini(prompt, llave, modelo, etiqueta="Navidad",
-                              groq_api_key=llave_groq)
-        if not texto:
-            logger.warning("🤖 Navidad: sin texto de Gemini, se omite")
+        if not llave and not llave_groq:
+            logger.info("🤖 Navidad: sin llave GEMINI_API_KEY, se omite")
             return None
+        prompt = construir_prompt_navidad(dist)
         fechas = []
         fecha_25 = dist.get('fecha')
         if fecha_25 is not None:
@@ -1184,12 +1459,10 @@ def obtener_interpretacion_navidad(datos_navidad, api_key=None,
                         (fecha_25 + timedelta(days=delta)).isoformat())
                 except (AttributeError, TypeError):
                     continue
-        if validar_narrativa(texto, fechas):
-            logger.info("✅ Navidad: interpretación lista")
-            return texto.strip()
-        logger.warning("🤖 Navidad: el texto no pasó la validación, "
-                       "se omite")
-        return None
+        return _generar_con_compuerta(
+            prompt, llave, llave_groq, "Navidad",
+            lambda t: _motivos_navidad(t, dist, fechas),
+            modelo=modelo)
     except Exception as e:
         logger.warning(f"🤖 Navidad: error inesperado ({e})")
         return None
@@ -1258,27 +1531,37 @@ def validar_interpretacion_cumple_ariz(texto, resumen):
 def obtener_interpretacion_cumple_ariz(resumen, api_key=None,
                                        modelo=MODELO_GEMINI,
                                        groq_api_key=None):
-    """Lectura Gemini/Groq de la tarjeta especial; None si falla."""
+    """Frase de Ariz con compuerta: sin fenómenos inventados."""
     try:
         if not resumen or not resumen.get('bloques'):
             return None
         llave = (api_key or os.environ.get("GEMINI_API_KEY") or "").strip()
-        if not llave:
-            logger.info("🤖 Cumple Ariz: sin llave GEMINI_API_KEY, se omite")
-            return None
         llave_groq = (groq_api_key
                       or os.environ.get("GROQ_API_KEY") or "").strip()
-        prompt = construir_prompt_cumple_ariz(resumen)
-        texto = llamar_gemini(prompt, llave, modelo,
-                              etiqueta="Cumple Ariz",
-                              groq_api_key=llave_groq)
-        if not texto:
+        if not llave and not llave_groq:
+            logger.info("🤖 Cumple Ariz: sin llave GEMINI_API_KEY, se omite")
             return None
-        if validar_interpretacion_cumple_ariz(texto, resumen):
-            logger.info("✅ Cumple Ariz: interpretación lista")
-            return texto.strip()
-        logger.warning("🤖 Cumple Ariz: el texto no pasó la validación")
-        return None
+        prompt = construir_prompt_cumple_ariz(resumen)
+
+        def verificar(texto):
+            motivos = []
+            if not validar_interpretacion_cumple_ariz(texto, resumen):
+                motivos.append(
+                    "no es una frase simple válida (sin números, sin "
+                    "tecnicismos y sin felicitar antes de tiempo)")
+            norm = _normalizar_verificacion(texto)
+            for fenomeno in ("lluvia", "llovera", "viento", "nieve",
+                             "tormenta", "frente", "granizo",
+                             "niebla", "inundacion"):
+                if fenomeno in norm:
+                    motivos.append(
+                        f"menciona {fenomeno} y eso no está en los "
+                        "datos del cumpleaños")
+            return motivos
+
+        return _generar_con_compuerta(
+            prompt, llave, llave_groq, "Cumple Ariz", verificar,
+            modelo=modelo)
     except Exception as e:
         logger.warning(f"🤖 Cumple Ariz: error inesperado ({e})")
         return None
@@ -1323,17 +1606,12 @@ def construir_prompt_alertas(alertas):
 
 
 def obtener_explicacion_alertas(alertas, api_key=None, modelo=MODELO_GEMINI,
-                                fechas_ventana=None, groq_api_key=None):
+                                fechas_ventana=None, groq_api_key=None,
+                                datos=None, corroboracion=None):
     """
-    Pide a Gemini la explicación de las alertas (best-effort, nunca
-    lanza excepciones). Devuelve el texto validado o None.
-
-    Sin alertas o sin llave no hay llamada de red. Si Gemini falla
-    por transporte, se intenta una vez con Groq (`groq_api_key` o
-    GROQ_API_KEY). La ventana de validación son las fechas de los
-    próximos 7 días (por defecto, desde hoy en hora de México); se
-    puede pasar explícita (`fechas_ventana`, lista YYYY-MM-DD) para
-    probar sin depender de la fecha actual.
+    Explicación de alertas con compuerta: se comprueba contra las
+    alertas fuente, los datos locales (si vienen) y el SMN/CONAGUA
+    antes de salir; si no pasa, autocorrección Gemini -> Groq.
     """
     try:
         alertas = [a for a in (alertas or []) if str(a or "").strip()]
@@ -1341,27 +1619,34 @@ def obtener_explicacion_alertas(alertas, api_key=None, modelo=MODELO_GEMINI,
             logger.info("🤖 Alertas: no hay alertas que explicar")
             return None
         llave = (api_key or os.environ.get("GEMINI_API_KEY") or "").strip()
-        if not llave:
-            logger.info("🤖 Alertas: sin llave GEMINI_API_KEY, se omite")
-            return None
         llave_groq = (groq_api_key
                       or os.environ.get("GROQ_API_KEY") or "").strip()
+        if not llave and not llave_groq:
+            logger.info("🤖 Alertas: sin llave GEMINI_API_KEY, se omite")
+            return None
         if fechas_ventana is None:
             hoy = obtener_hora_mexico().date()
             fechas_ventana = [(hoy + timedelta(days=i)).isoformat()
                               for i in range(7)]
         prompt = construir_prompt_alertas(alertas)
-        texto = llamar_gemini(prompt, llave, modelo, etiqueta="Alertas",
-                              groq_api_key=llave_groq)
-        if not texto:
-            logger.warning("🤖 Alertas: sin texto de Gemini, se omite")
-            return None
-        if validar_narrativa(texto, fechas_ventana, publico=False):
-            logger.info("✅ Alertas: explicación lista")
-            return texto.strip()
-        logger.warning("🤖 Alertas: el texto no pasó la validación, "
-                       "se omite")
-        return None
+        if datos and (datos.get('daily') or {}).get('time'):
+            ctx = contexto_desde_datos(
+                datos=datos, corroboracion=corroboracion,
+                fase_info=determinar_fase_frente(datos),
+                fechas_permitidas=fechas_ventana,
+                rels_default=[0, 1])
+            fuente_ctx = contexto_desde_alertas(alertas)
+            ctx['fuente'] = fuente_ctx['fuente']
+            ctx['grados_fuente'] = fuente_ctx['grados_fuente']
+        else:
+            ctx = contexto_desde_alertas(
+                alertas, fechas_permitidas=fechas_ventana,
+                corroboracion=corroboracion,
+                smn_intentado=corroboracion is not None)
+        return _generar_con_compuerta(
+            prompt, llave, llave_groq, "Alertas",
+            lambda t: verificar_texto(t, ctx, publico=False),
+            modelo=modelo)
     except Exception as e:
         logger.warning(f"🤖 Alertas: error inesperado ({e})")
         return None
