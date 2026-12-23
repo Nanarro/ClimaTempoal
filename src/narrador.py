@@ -803,7 +803,8 @@ def determinar_fase_frente(datos, corroboracion=None):
              "etiqueta_entrada_previa": None,
              "tmax_ayer": None, "tmax_antier": None,
              "viento_fuerte_hoy": False,
-             "smn_region_hoy": False}
+             "smn_region_hoy": False, "rafaga_hoy": None,
+             "smn_desde": None}
     try:
         datos = datos or {}
         serie, daily, idx_hoy = _serie_frente(datos)
@@ -877,12 +878,20 @@ def determinar_fase_frente(datos, corroboracion=None):
         # Tamaulipas + fenómeno de norte en el aviso vigente.
         corr = corroboracion or {}
         fenomenos = corr.get('fenomenos') or {}
+        # El aviso puede ser de ayer y decir «a partir de mañana»:
+        # frente_region_desde es la fecha real de entrada a la
+        # región. Sin esa fecha (corroboraciones viejas/simuladas)
+        # se asume hoy, como antes.
+        smn_desde = corr.get('frente_region_desde')
+        smn_ya_en_region = bool(
+            not smn_desde or not fecha_hoy or smn_desde <= fecha_hoy)
         smn_region_hoy = bool(
             corr.get('frente_numero')
             and (corr.get('menciona_veracruz')
                  or corr.get('menciona_tamaulipas')
                  or corr.get('menciona_region'))
-            and (fenomenos.get('norte') or corr.get('norte_rachas')))
+            and (fenomenos.get('norte') or corr.get('norte_rachas'))
+            and smn_ya_en_region)
         hoy_senal = bool(senal(0) or norte_hoy_horario
                          or (probs_hoy and max(probs_hoy) >= 60
                              and (valor(0, 'precipitation_sum')
@@ -936,7 +945,14 @@ def determinar_fase_frente(datos, corroboracion=None):
             if tmax[0] is not None and tmax[1] is not None else 0)
         if cambio is not None and (
                 hoy_senal
-                or (smn_region_hoy and viento_fuerte_hoy)):
+                or (smn_region_hoy and viento_fuerte_hoy)
+                # SMN pone el frente/norte hoy sobre la región y
+                # la caída fuerte es mañana: está entrando hoy
+                # aunque a la hora de generar el viento local aún
+                # no apriete. Decir «viene en camino, empieza
+                # mañana» contradice al aviso/tarjeta de hoy.
+                or (smn_region_hoy and cambio == 1
+                    and caida_manana >= 5)):
             fase = "en_curso"
         elif cambio is not None:
             fase = "futura"
@@ -999,6 +1015,8 @@ def determinar_fase_frente(datos, corroboracion=None):
             "tmax_antier": tmax[-2],
             "viento_fuerte_hoy": viento_fuerte_hoy,
             "smn_region_hoy": smn_region_hoy,
+            "rafaga_hoy": rafaga_hoy,
+            "smn_desde": smn_desde,
         }
     except Exception:
         return vacio

@@ -721,49 +721,91 @@ def corroborar_con_smn():
                     "fenomenos": {}, "municipal": municipal}
         return None
 
-    texto_norm = texto.replace("ﬁ", "fi").replace("ﬂ", "fl")
+    resultado = _parsear_aviso_smn(texto)
+    resultado["municipal"] = obtener_pronostico_smn_tempoal()
+    return resultado
+
+
+def _parsear_aviso_smn(texto):
+    """Parsea el texto del PDF 96 h del SMN (testeable con fixture).
+
+    Ojo 23 dic 2026 en vivo: el aviso 356 (22 dic) decía
+    «A PARTIR DE MAÑANA MIÉRCOLES… EVENTO DE “NORTE” DE FUERTE A
+    INTENSO EN EL LITORAL DEL GOLFO». El regex viejo
+    «evento de norte» no casaba por las comillas tipográficas y
+    fenomenos.norte salía False en producción aunque el frente 14,
+    Veracruz y Tamaulipas sí venían: la fase quedaba «futura» y la
+    web decía «viene en camino… empieza mañana» ya entrando hoy.
+    """
+    import re
+    from datetime import date, timedelta
+
+    texto_norm = (texto or "").replace("ﬁ", "fi").replace("ﬂ", "fl")
+    for a, b in (("“", '"'), ("”", '"'), ("«", '"'), ("»", '"'),
+                 ("‘", "'"), ("’", "'")):
+        texto_norm = texto_norm.replace(a, b)
+    texto_min = texto_norm.lower()
     frentes = re.findall(
         r"frente fr[ií]o\s*(?:n[uú]m\.?|n[uú]mero)?\s*(\d+)",
-        texto_norm, flags=re.IGNORECASE,
-    )
+        texto_norm, flags=re.IGNORECASE)
     aviso = re.search(r"No\.\s*Aviso:\s*(\d+)", texto_norm)
-    fecha = re.search(
-        r"Ciudad de M[eé]xico a\s*([^\n]+)", texto_norm
-    )
+    fecha = re.search(r"Ciudad de M[eé]xico a\s*([^\n]+)", texto_norm)
+    fecha_txt = fecha.group(1).strip() if fecha else None
+    meses = {"enero": 1, "febrero": 2, "marzo": 3, "abril": 4,
+             "mayo": 5, "junio": 6, "julio": 7, "agosto": 8,
+             "septiembre": 9, "octubre": 10, "noviembre": 11,
+             "diciembre": 12}
+    fecha_aviso = None
+    if fecha_txt:
+        m = re.search(r"(\d{1,2})\s+de\s+(\w+)\s+del?\s+(\d{4})",
+                      fecha_txt.lower())
+        if m and m.group(2) in meses:
+            fecha_aviso = date(int(m.group(3)), meses[m.group(2)],
+                               int(m.group(1)))
     norte = re.search(
-        r"[Nn]orte[^.]{0,120}?(\d+)\s*a\s*(\d+)\s*km/h", texto_norm
-    )
-    texto_min = texto_norm.lower()
+        r"evento de\s*\"?norte\"?[^.]{0,200}?(\d+)\s*a\s*(\d+)\s*km/h",
+        texto_min, flags=re.DOTALL)
     fenomenos = {
-        "norte": bool(re.search(r"evento de norte|viento[^.]{0,40}norte",
-                                texto_min)),
+        "norte": bool(re.search(
+            r"evento de\s*\"?norte\"?|viento[^.]{0,40}del norte|"
+            r"viento[^.]{0,40}norte\b", texto_min)),
         "lluvia": "lluvia" in texto_min,
         "frio": bool(re.search(r"ambiente fr[ií]o|descenso de "
-                               r"temperatura|masa de aire fr[ií]o",
-                               texto_min)),
+                               r"temperatura|masa de aire fr[ií]o|"
+                               r"masa de aire polar", texto_min)),
         "tormenta": "tormenta" in texto_min,
         "granizo": "granizo" in texto_min,
         "niebla": "niebla" in texto_min,
         "calor": bool(re.search(r"ambiente caluroso|onda de calor",
                                 texto_min)),
     }
+    # Desde cuándo el frente/norte está en la región según el
+    # aviso: «a partir de mañana miércoles» en un aviso del martes
+    # 22 = miércoles 23, no «mañana» el día que se genera el texto.
+    desde = fecha_aviso
+    if fecha_aviso and re.search(
+            r"a partir de ma[nñ]ana[^.]{0,300}?"
+            r"(frente fr[ií]o|evento de\s*\"?norte)",
+            texto_min, flags=re.DOTALL):
+        desde = fecha_aviso + timedelta(days=1)
     return {
         "fenomenos": fenomenos,
         "menciona_region": ("Veracruz" in texto_norm
                             or "Tamaulipas" in texto_norm),
-        "municipal": obtener_pronostico_smn_tempoal(),
         "fuente": "SMN (CONAGUA), Pronóstico Extendido a 96 h",
         "url": URL_SMN_96H,
         "numero_aviso": aviso.group(1) if aviso else None,
-        "fecha_aviso": fecha.group(1).strip() if fecha else None,
+        "fecha_aviso": fecha_txt,
+        "fecha_aviso_iso": fecha_aviso.isoformat()
+        if fecha_aviso else None,
+        "frente_region_desde": desde.isoformat() if desde else None,
         "frente_numero": int(frentes[0]) if frentes else None,
         "menciona_veracruz": "Veracruz" in texto_norm,
         "menciona_tamaulipas": "Tamaulipas" in texto_norm,
         "norte_rachas": (
-            f"{norte.group(1)} a {norte.group(2)} km/h" if norte else None
-        ),
+            f"{norte.group(1)} a {norte.group(2)} km/h"
+            if norte else None),
     }
-
 
 def texto_corroboracion(corroboracion, eventos):
     """Línea corta de fuentes para el público, sin URLs largas."""
