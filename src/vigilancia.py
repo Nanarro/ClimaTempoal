@@ -797,7 +797,7 @@ def _contexto_aviso(eventos, datos, corroboracion=None,
         # «frente mañana» con frente entrando hoy pasaba (23 dic).
         try:
             from .narrador import determinar_fase_frente
-            info = determinar_fase_frente(datos_ctx)
+            info = determinar_fase_frente(datos_ctx, corroboracion)
             fase_frente = info.get("fase")
             residual_previo = bool(info.get("residual_previo"))
         except Exception:
@@ -904,7 +904,9 @@ def diagnosticar_con_ia(eventos, datos, corroboracion=None):
             k: (v[:1] if isinstance(v, list) else v)
             for k, v in d.items()}
         info_fase = determinar_fase_frente(
-            {"daily": daily_desde_hoy, "daily_previos": previos})
+            {"daily": daily_desde_hoy, "daily_previos": previos,
+             "hourly": datos.get("hourly") or {}},
+            corroboracion)
         fase_frente = info_fase["fase"]
         residual_previo = bool(info_fase.get("residual_previo"))
         if frente_hoy:
@@ -1005,7 +1007,7 @@ def diagnosticar_con_ia(eventos, datos, corroboracion=None):
         return texto.strip()[:700], "IA verificada"
     return None, None
 
-def ajustar_eventos_por_fase(eventos, datos):
+def ajustar_eventos_por_fase(eventos, datos, corroboracion=None):
     """Reconcilia títulos deterministas con la fase real del frente.
 
     El detector fecha el evento frente_frio el día de la caída de
@@ -1025,7 +1027,9 @@ def ajustar_eventos_por_fase(eventos, datos):
             for k, v in d.items()}
         from .narrador import determinar_fase_frente
         info = determinar_fase_frente(
-            {"daily": daily_desde_hoy, "daily_previos": previos})
+            {"daily": daily_desde_hoy, "daily_previos": previos,
+             "hourly": datos.get("hourly") or {}},
+            corroboracion)
     except Exception:
         return list(eventos)
     if info.get("fase") != "en_curso":
@@ -1119,7 +1123,8 @@ def publicar_alerta_actual(eventos, ahora, base_dir=None):
 
 
 def revisar_alertas(base_dir=None, ahora=None, enviar=True, datos=None,
-                    forzar=False, datos_rio="auto"):
+                    forzar=False, datos_rio="auto",
+                    corroboracion=None):
     ahora = ahora or datetime.now(TZ)
     datos = datos or obtener_datos_alerta()
     if not datos:
@@ -1150,14 +1155,22 @@ def revisar_alertas(base_dir=None, ahora=None, enviar=True, datos=None,
         if not madrugada or ev["severidad"] >= 3 or ev["fecha"] == hoy
     ]
 
-    a_enviar = ajustar_eventos_por_fase(a_enviar, datos)
-    eventos = ajustar_eventos_por_fase(eventos, datos)
+    if a_enviar and enviar and corroboracion is None:
+        # Corroborar ANTES de nombrar el evento: con SMN en la
+        # región hoy + viento fuerte local hoy, el frente entra
+        # hoy aunque la caída sea mañana (23 dic 2026).
+        corroboracion = corroborar_con_smn()
+    a_enviar = ajustar_eventos_por_fase(a_enviar, datos,
+                                        corroboracion)
+    eventos = ajustar_eventos_por_fase(eventos, datos,
+                                       corroboracion)
     enviados = []
     if a_enviar:
         ok = True
         if enviar:
             from .telegram_bot import enviar_mensaje_telegram
-            corroboracion = corroborar_con_smn()
+            if corroboracion is None:
+                corroboracion = corroborar_con_smn()
             diagnostico, nombre_ia = diagnosticar_con_ia(
                 a_enviar, datos, corroboracion
             )

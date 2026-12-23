@@ -60,7 +60,16 @@ _PATRON_FRENTE_MANANA = re.compile(
     r"frente[^.]{0,30}\bmanana\b(?!\s+(sera|estara|habra))|"
     r"\bmanana\b[^.]{0,30}(entra|llega|viene)[^.]{0,30}frente|"
     r"(cambio|frente|norte)[^.]{0,40}empieza manana|"
-    r"empieza manana[^.]{0,40}(cambio|frente|norte)")
+    r"empieza manana[^.]{0,40}(cambio|frente|norte)|"
+    # «el cambio se empieza a sentir desde mañana jueves» (web
+    # 23 dic 2026): la entrada se fecha mañana aunque el frío
+    # fuerte de mañana sí sea correcto decirlo.
+    r"(cambio|frente|norte|descenso)[^.]{0,50}"
+    r"(empieza|comienza|se empieza|se comienza|se siente|"
+    r"se sentira|llega|entra)[^.]{0,30}"
+    r"(desde|hasta|a partir de) manana|"
+    r"(desde|a partir de) manana[^.]{0,40}"
+    r"(cambio|frente|norte|descenso)")
 
 
 def sin_acentos(texto):
@@ -183,6 +192,40 @@ def contexto_desde_datos(datos=None, daily=None, corroboracion=None,
             if i < len(arr) and _num(arr[i]) is not None:
                 actual = dia.get(campo)
                 dia[campo] = max(actual or 0, _num(arr[i]))
+    # Bloques mañana/tarde/noche por fecha: el grado que muestra
+    # la tarjeta/web en cada bloque es la media del bloque
+    # (formato.resumir_bloque), no la máxima horaria del mediodía.
+    _bloques_horas = {'madrugada': (0, 6), 'manana': (6, 12),
+                      'mediodia': (11, 15), 'tarde': (12, 18),
+                      'noche': (18, 24)}
+    for i, t in enumerate(hourly.get('time') or []):
+        dia = por_fecha.get(str(t)[:10])
+        if not dia:
+            continue
+        try:
+            hora = int(str(t)[11:13])
+        except (ValueError, IndexError):
+            continue
+        for nombre, (h0, h1) in _bloques_horas.items():
+            if not h0 <= hora < h1:
+                continue
+            bloque = dia.setdefault('bloques', {}).setdefault(
+                nombre, {'temps': [], 'sens': []})
+            for clave, campo in (('temperature_2m', 'temps'),
+                                 ('apparent_temperature', 'sens')):
+                arr = hourly.get(clave) or []
+                if i < len(arr) and _num(arr[i]) is not None:
+                    bloque[campo].append(_num(arr[i]))
+    for dia in dias.values():
+        for bloque in (dia.get('bloques') or {}).values():
+            for campo in ('temps', 'sens'):
+                valores = bloque.pop(campo)
+                bloque['media' if campo == 'temps'
+                       else 'sens_media'] = (
+                    sum(valores) / len(valores) if valores else None)
+                if campo == 'temps' and valores:
+                    bloque['min'] = min(valores)
+                    bloque['max'] = max(valores)
     actual = datos.get('current') or {}
     if 0 in dias:
         for clave in ('temperature_2m', 'apparent_temperature'):
@@ -230,6 +273,35 @@ def _contexto(dias, fecha_hoy, corroboracion, fase_info, eventos,
                              if r >= 0 and dias[r]['fecha']]
     if rels_default is None:
         rels_default = [r for r in sorted(dias) if r >= 0]
+    # Defensa en profundidad (web 23 dic 2026): si el SMN confirma
+    # hoy el frente en la región con evento de norte y en Tempoal
+    # ya hay viento fuerte hoy, la fase pública es en_curso aunque
+    # quien calculó la fase no haya pasado la corroboración y la
+    # caída fuerte de máxima sea mañana.
+    fase = (fase_info or {}).get('fase')
+    corr = corroboracion or {}
+    fenomenos = corr.get('fenomenos') or {}
+    hoy_dia = dias.get(0) or {}
+    rafaga_hoy = hoy_dia.get('rafagas') or 0
+    dir_hoy = hoy_dia.get('direccion')
+    cuadrante_norte = dir_hoy is not None and (
+        dir_hoy >= 315 or dir_hoy <= 90)
+    viento_fuerte_hoy = bool(
+        rafaga_hoy >= 45
+        or (cuadrante_norte and rafaga_hoy >= 35))
+    manana_dia = dias.get(1) or {}
+    caida_manana = (
+        (hoy_dia.get('tmax') or 0) - (manana_dia.get('tmax') or 0)
+        if hoy_dia.get('tmax') is not None
+        and manana_dia.get('tmax') is not None else 0)
+    if (fase in ("futura", "sin_evidencia", None)
+            and corr.get('frente_numero')
+            and (corr.get('menciona_veracruz')
+                 or corr.get('menciona_tamaulipas')
+                 or corr.get('menciona_region'))
+            and (fenomenos.get('norte') or corr.get('norte_rachas'))
+            and viento_fuerte_hoy and caida_manana >= 3):
+        fase = "en_curso"
     municipal = (corroboracion or {}).get('municipal') or {}
     dias_smn = {}
     for fecha, fila in municipal.items():
@@ -243,7 +315,7 @@ def _contexto(dias, fecha_hoy, corroboracion, fase_info, eventos,
         'dias': dias, 'dias_smn': dias_smn, 'fecha_hoy': fecha_hoy,
         'corroboracion': corroboracion,
         'smn_intentado': smn_intentado,
-        'fase': (fase_info or {}).get('fase'),
+        'fase': fase,
         'residual_previo': bool(
             (fase_info or {}).get('residual_previo')),
         'eventos': eventos, 'tipos_evento': tipos,
@@ -635,31 +707,93 @@ def verificar_texto(texto, ctx, publico=True, max_lineas=5,
                     "anuncia viento fuerte del norte pero los datos "
                     "no lo respaldan en ese periodo")
 
-        # Temperaturas citadas deben existir en los datos (±1).
-        grados = [int(g) for g in _PATRON_GRADOS.findall(oracion)]
-        for a, b in _PATRON_ENTRE.findall(oracion):
-            grados += [int(a), int(b)]
-        if grados:
-            permitidos = set()
-            for d in dias:
-                permitidos |= _temps_dia(d)
-            permitidos |= ctx.get('grados_fuente') or set()
-            permitidos_smn = set()
-            for m in dias_smn:
-                for clave in ('tmax', 'tmin'):
-                    if m.get(clave) is not None:
-                        permitidos_smn.add(round(m[clave]))
-            if permitidos:
+        # Temperaturas citadas deben existir en los datos (±1), y
+        # con alcance temporal por cláusula: «31° por la tarde»
+        # debe cuadrar con el bloque tarde que muestra la
+        # tarjeta/web (media del bloque, 27° el 23 dic 2026), no
+        # con la máxima horaria del mediodía ni con la máxima
+        # diaria de otro modelo. Si las fuentes difieren >2°,
+        # grado exacto solo el del bloque mostrado. Por cláusula
+        # porque una oración puede traer tarde 27° y noche 21°.
+        for clausula in re.split(r",|;|\by\b", oracion):
+            grados = [int(g)
+                      for g in _PATRON_GRADOS.findall(clausula)]
+            for a, b in _PATRON_ENTRE.findall(clausula):
+                grados += [int(a), int(b)]
+            if not grados:
+                continue
+            bloque_nombre = None
+            if re.search(r"por la tarde|esta tarde|en la tarde|"
+                         r"\btarde\b", clausula):
+                bloque_nombre = 'tarde'
+            elif re.search(r"por la noche|esta noche|en la noche|"
+                           r"\bnoche\b", clausula):
+                bloque_nombre = 'noche'
+            elif re.search(r"por la manana|esta manana|"
+                           r"en la manana|de la manana", clausula):
+                bloque_nombre = 'manana'
+            elif re.search(r"\bmadrugada\b", clausula):
+                bloque_nombre = 'madrugada'
+            elif re.search(r"\bmediodia\b", clausula):
+                bloque_nombre = 'mediodia'
+            # Día del bloque: el que nombra la propia cláusula o
+            # hoy (el bloque del texto del día/web es el de hoy
+            # salvo que la cláusula nombre otro día).
+            rel_bloque = 0
+            if bloque_nombre and re.search(
+                    r"pasado manana", clausula):
+                rel_bloque = 2
+            elif bloque_nombre and re.search(
+                    r"\bmanana\s+(jueves|viernes|sabado|domingo|"
+                    r"lunes|martes|miercoles)\b", clausula):
+                rel_bloque = 1
+            elif bloque_nombre and re.search(r"\bayer\b", clausula):
+                rel_bloque = -1
+            elif bloque_nombre and re.search(
+                    r"\bantier\b", clausula):
+                rel_bloque = -2
+            bloque = ((ctx['dias'].get(rel_bloque) or {})
+                      .get('bloques') or {}).get(bloque_nombre) \
+                if bloque_nombre else None
+            if bloque and bloque.get('media') is not None:
+                media = bloque['media']
+                sens = bloque.get('sens_media')
                 for grado in grados:
-                    if not any(abs(grado - p) <= 1
-                               for p in permitidos) and not any(
-                            abs(grado - p) <= 2
-                            for p in permitidos_smn):
-                        motivos.append(
-                            f"cita {grado}° pero esa temperatura no "
-                            "está en los datos del periodo que "
-                            "menciona; usa solo los grados de los "
-                            "datos")
+                    if abs(grado - media) <= 2:
+                        continue
+                    if sens is not None and abs(grado - sens) <= 2 \
+                            and re.search(r"se sentira|se siente|"
+                                          r"sentira de", clausula):
+                        continue
+                    motivos.append(
+                        f"cita {grado}° para el bloque "
+                        f"{bloque_nombre} pero el grado que muestra "
+                        f"la tarjeta/web en ese bloque es "
+                        f"{round(media)}°; usa ese grado o no pongas "
+                        "grado exacto de ese bloque (la máxima del "
+                        "mediodía o de otro modelo no es el grado "
+                        "de la tarde/noche)")
+            else:
+                permitidos = set()
+                for d in dias:
+                    permitidos |= _temps_dia(d)
+                permitidos |= ctx.get('grados_fuente') or set()
+                permitidos_smn = set()
+                for m in dias_smn:
+                    for clave in ('tmax', 'tmin'):
+                        if m.get(clave) is not None:
+                            permitidos_smn.add(round(m[clave]))
+                if permitidos:
+                    for grado in grados:
+                        if not any(abs(grado - p) <= 1
+                                   for p in permitidos) and not any(
+                                abs(grado - p) <= 2
+                                for p in permitidos_smn):
+                            motivos.append(
+                                f"cita {grado}° pero esa temperatura "
+                                "no está en los datos del periodo "
+                                "que menciona; usa solo los grados "
+                                "de los datos")
 
         # Extremos y fenómenos especiales solo con respaldo.
         if re.search(r"\bhelada|helara|bajo cero", oracion):
