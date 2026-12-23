@@ -1,15 +1,15 @@
 {
-  "text": "Hoy entra el frente frío número 14 en Tempoal, con viento fuerte del norte y descenso de temperatura, con máxima de solo 20°. Aseguren cosas sueltas y salgan con chamarra buena.",
-  "generated_at": "2026-12-23T09:44:35.422868-06:00",
-  "weather_time": "2026-12-23T09:30",
+  "text": "¡Atención en Tempoal! El frente frío número 14 está entrando hoy, trayendo consigo viento muy fuerte: asegúrate de amarrar bien láminas, lonas y objetos sueltos en los patios. Hoy tendremos un ambiente cálido de 27° por la tarde, pero prepárate porque refrescará por la noche con 20°, así que saca la chamarra desde ahorita. No lloverá en todo el día, comenzando la mañana con algo de niebla y un cielo que irá despejándose. Mañana jueves el panorama cambia drásticamente con un marcado descenso en la temperatura, alcanzando una máxima de 20° y mínima de 16°, con posibilidad de lluvia.",
+  "generated_at": "2026-12-23T15:17:13.264785-06:00",
+  "weather_time": "2026-12-23T15:15",
   "huella_datos": [
     [
       "2026-12-23",
-      32,
-      19,
+      31,
+      20,
       0,
       0,
-      4
+      3
     ],
     [
       "2026-12-24",
@@ -21,7 +21,7 @@
     ],
     [
       "2026-12-25",
-      18,
+      20,
       14,
       0,
       0,
@@ -32,14 +32,14 @@
   "auditoria": {
     "fase": "en_curso",
     "viento_fuerte_hoy": true,
-    "rafaga_hoy": 53.3,
+    "rafaga_hoy": 50.0,
     "smn_region_hoy": true,
     "smn_desde": "2026-12-23",
-    "tmax_hoy": 31.7,
+    "tmax_hoy": 31.0,
     "tmax_cambio": 19.7,
     "smn_frente": 14,
-    "smn_aviso": "356",
-    "smn_fecha_aviso": "2026-12-22",
+    "smn_aviso": "357",
+    "smn_fecha_aviso": "2026-12-23",
     "smn_veracruz": true,
     "smn_tamaulipas": true,
     "smn_fenomeno_norte": true
