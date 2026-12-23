@@ -1,6 +1,6 @@
 {
-  "text": "¡Atención en Tempoal, viene en camino el frente frío número 14! Hoy miércoles disfrutaremos una tarde cálida de 27° despejada, pero prepárense porque el cambio empieza mañana con viento muy fuerte, por lo que es momento de asegurar objetos sueltos y sacar una buena chamarra. Por la noche puede caer alguna llovizna con 21°, mientras que la mañana transcurrirá a 22° sin lluvia.",
-  "generated_at": "2026-12-23T08:04:31.413946-06:00",
+  "text": "El frente frío número 14 está entrando hoy a Tempoal, trayendo un viento muy fuerte del norte que amerita asegurar objetos sueltos y sacar la chamarra desde ya. Comenzamos la mañana con niebla y 22°, para dar paso a una tarde despejada de 27° sin lluvia. Hacia la noche el cielo se nublará y puede caer alguna llovizna con 21° de sensación, preparándonos para un descenso más marcado mañana.",
+  "generated_at": "2026-12-23T08:14:53.696437-06:00",
   "weather_time": "2026-12-23T08:00",
   "huella_datos": [
     [
@@ -28,5 +28,20 @@
       1
     ]
   ],
-  "source": "Gemini"
+  "source": "Gemini",
+  "auditoria": {
+    "fase": "en_curso",
+    "viento_fuerte_hoy": true,
+    "rafaga_hoy": 53.3,
+    "smn_region_hoy": true,
+    "smn_desde": "2026-12-23",
+    "tmax_hoy": 31.7,
+    "tmax_cambio": 19.7,
+    "smn_frente": 14,
+    "smn_aviso": "356",
+    "smn_fecha_aviso": "2026-12-22",
+    "smn_veracruz": true,
+    "smn_tamaulipas": true,
+    "smn_fenomeno_norte": true
+  }
 }
