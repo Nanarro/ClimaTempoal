@@ -79,3 +79,13 @@ class TestHuellaWeb(unittest.TestCase):
             vieja, huella_datos(datos(27, 2))))
         self.assertFalse(_huella_cambio_material(
             vieja, huella_datos(datos(32, 0))))
+
+
+class TestAuditoriaWeb(unittest.TestCase):
+    def test_guarda_auditoria_de_fase(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            auditoria = {"fase": "en_curso", "smn_frente": 14,
+                         "smn_fenomeno_norte": True}
+            datos = guardar_interpretacion_web(
+                "Texto.", base_dir=tmp, auditoria=auditoria)
+            self.assertEqual(datos["auditoria"], auditoria)

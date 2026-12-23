@@ -399,3 +399,93 @@ class TestAuditoria23DicVigilancia(unittest.TestCase):
         # id/fecha anti-spam intactos, original sin mutar
         self.assertEqual(salida[0]["fecha"], "2026-12-15")
         self.assertIn("mañana", eventos[0]["titulo"])
+
+
+class TestSmnReal23Dic(unittest.TestCase):
+    """Fixture con datos reales capturados 2026-12-23 ~08:00 CST.
+
+    Open-Meteo Tempoal: hoy máx 31.7, mañana 19.7, ráfaga hoy
+    53.3 del NE (47°), sin lluvia. SMN aviso 356 del 22 dic:
+    «A PARTIR DE MAÑANA MIÉRCOLES, EL FRENTE FRÍO NÚM. 14… EVENTO
+    DE “NORTE” DE FUERTE A INTENSO EN EL LITORAL DEL GOLFO»,
+    menciona Veracruz y Tamaulipas. En producción
+    fenomenos.norte salió False por las comillas tipográficas y
+    la fase quedó futura: la web de las 08:04 dijo «viene en
+    camino… el cambio empieza mañana» ya entrando hoy.
+    """
+
+    TEXTO_PDF = (
+        "No. Aviso: 356\n"
+        "Ciudad de México a 22 de Diciembre del 2026.\n"
+        "A PARTIR DE MAÑANA MIÉRCOLES, EL FRENTE FRÍO NÚM. 14 Y "
+        "SU MASA DE AIRE POLAR GENERARÁN FUERTES RACHAS DE VIENTO "
+        "Y MARCADO DESCENSO DE TEMPERATURA EN LA MESA DEL NORTE, "
+        "LA MESA CENTRAL Y EL ORIENTE DEL PAÍS. EVENTO DE "
+        "“NORTE” DE FUERTE A INTENSO EN EL LITORAL DEL GOLFO DE "
+        "MÉXICO. Chubascos en Veracruz y Tamaulipas.")
+
+    def _datos(self, rafaga_hoy=53.3):
+        return {
+            "daily_previos": {
+                "time": ["2026-12-21", "2026-12-22"],
+                "temperature_2m_max": [26.3, 28.1],
+                "temperature_2m_min": [17.7, 18.7],
+                "precipitation_sum": [0.8, 0.0],
+                "precipitation_probability_max": [39, 0],
+                "wind_gusts_10m_max": [16.2, 21.2],
+                "wind_direction_10m_dominant": [8, 152]},
+            "daily": {
+                "time": ["2026-12-23", "2026-12-24", "2026-12-25"],
+                "temperature_2m_max": [31.7, 19.7, 18.5],
+                "temperature_2m_min": [19.4, 16.3, 14.5],
+                "precipitation_sum": [0.0, 0.0, 0.0],
+                "precipitation_probability_max": [6, 43, 4],
+                "wind_gusts_10m_max": [rafaga_hoy, 31.7, 12.6],
+                "wind_direction_10m_dominant": [47, 334, 283]},
+            "hourly": {"time": [], "wind_gusts_10m": [],
+                       "wind_direction_10m": [],
+                       "precipitation_probability": []}}
+
+    def test_parser_evento_norte_con_comillas(self):
+        from src.vigilancia import _parsear_aviso_smn
+        corr = _parsear_aviso_smn(self.TEXTO_PDF)
+        self.assertEqual(corr["frente_numero"], 14)
+        self.assertEqual(corr["numero_aviso"], "356")
+        self.assertTrue(corr["menciona_veracruz"])
+        self.assertTrue(corr["menciona_tamaulipas"])
+        self.assertTrue(corr["fenomenos"]["norte"])
+        self.assertEqual(corr["fecha_aviso_iso"], "2026-12-22")
+        self.assertEqual(corr["frente_region_desde"], "2026-12-23")
+
+    def test_fase_en_curso_datos_reales(self):
+        from src.narrador import determinar_fase_frente
+        from src.vigilancia import _parsear_aviso_smn
+        corr = _parsear_aviso_smn(self.TEXTO_PDF)
+        info = determinar_fase_frente(self._datos(), corr)
+        self.assertEqual(info["fase"], "en_curso")
+        self.assertTrue(info["viento_fuerte_hoy"])
+        self.assertTrue(info["smn_region_hoy"])
+        self.assertEqual(info["smn_desde"], "2026-12-23")
+
+    def test_en_curso_aunque_viento_aun_no_apriete(self):
+        from src.narrador import determinar_fase_frente
+        from src.vigilancia import _parsear_aviso_smn
+        corr = _parsear_aviso_smn(self.TEXTO_PDF)
+        info = determinar_fase_frente(
+            self._datos(rafaga_hoy=20.0), corr)
+        self.assertFalse(info["viento_fuerte_hoy"])
+        self.assertEqual(info["fase"], "en_curso")
+
+    def test_dia_antes_sigue_futura(self):
+        # El 22, con el mismo aviso, «desde mañana» aún no llega:
+        # no se adelanta la fase.
+        from src.narrador import determinar_fase_frente
+        from src.vigilancia import _parsear_aviso_smn
+        corr = _parsear_aviso_smn(self.TEXTO_PDF)
+        datos = self._datos()
+        datos["daily"]["time"] = ["2026-12-22", "2026-12-23",
+                                  "2026-12-24"]
+        datos["daily"]["temperature_2m_max"] = [28.1, 31.7, 19.7]
+        info = determinar_fase_frente(datos, corr)
+        self.assertFalse(info["smn_region_hoy"])
+        self.assertEqual(info["fase"], "futura")
