@@ -1,21 +1,21 @@
 {
- "actualizada": "2026-12-22T18:24:26.981853-06:00",
+ "actualizada": "2026-12-23T01:09:12.856267-06:00",
  "eventos": [
   {
-   "id": "niebla:2026-12-22",
-   "tipo": "niebla",
-   "fecha": "2026-12-22",
-   "severidad": 1,
-   "titulo": "Niebla densa hoy temprano en Tempoal",
-   "detalle": "Visibilidad muy baja en la madrugada y primeras horas.",
-   "preparar": "Manejar despacio y con luces encendidas."
+   "id": "frente_frio:2026-12-24",
+   "tipo": "frente_frio",
+   "fecha": "2026-12-24",
+   "severidad": 3,
+   "titulo": "Frente frío mañana en Tempoal",
+   "detalle": "La temperatura máxima cae de 32° a 20° (mínima 15°), con viento fuerte del norte.",
+   "preparar": "Chamarra gruesa desde temprano y asegurar cosas sueltas."
   },
   {
    "id": "niebla:2026-12-23",
    "tipo": "niebla",
    "fecha": "2026-12-23",
    "severidad": 1,
-   "titulo": "Niebla densa mañana temprano en Tempoal",
+   "titulo": "Niebla densa hoy temprano en Tempoal",
    "detalle": "Visibilidad muy baja en la madrugada y primeras horas.",
    "preparar": "Manejar despacio y con luces encendidas."
   }

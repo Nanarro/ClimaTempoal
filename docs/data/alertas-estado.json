@@ -1,33 +1,34 @@
 {
  "avisados": {
   "niebla:2026-12-22": 1,
-  "niebla:2026-12-23": 1
+  "niebla:2026-12-23": 1,
+  "frente_frio:2026-12-24": 3
  },
  "snapshot": {
-  "2026-12-21": {
-   "tmax": 26.3,
-   "tmin": 17.7,
-   "lluvia_prob": 39,
-   "lluvia_mm": 0.8
-  },
   "2026-12-22": {
-   "tmax": 28.0,
+   "tmax": 28.1,
    "tmin": 18.7,
    "lluvia_prob": 0,
    "lluvia_mm": 0.0
   },
   "2026-12-23": {
-   "tmax": 32.0,
-   "tmin": 19.3,
-   "lluvia_prob": 6,
+   "tmax": 31.9,
+   "tmin": 19.4,
+   "lluvia_prob": 2,
    "lluvia_mm": 0.0
   },
   "2026-12-24": {
-   "tmax": 20.1,
-   "tmin": 15.0,
-   "lluvia_prob": 37,
+   "tmax": 20.0,
+   "tmin": 15.4,
+   "lluvia_prob": 25,
+   "lluvia_mm": 0.0
+  },
+  "2026-12-25": {
+   "tmax": 16.7,
+   "tmin": 13.2,
+   "lluvia_prob": 6,
    "lluvia_mm": 0.0
   }
  },
- "ultima_revision": "2026-12-22T18:24:26.981853-06:00"
+ "ultima_revision": "2026-12-23T01:09:12.856267-06:00"
 }
