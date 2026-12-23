@@ -1,6 +1,32 @@
 {
-  "text": "¡Atención en Tempoal! El frente frío número 14 está entrando hoy, así que prepárense para viento muy fuerte que podría derribar objetos sueltos, por lo que es mejor asegurar techos y láminas. Amanecemos con niebla y una agradable sensación de 25°, pero la tarde estará mayormente despejada alcanzando los 32° antes de que el ambiente se torne más fresco por la noche con 21°. No hay probabilidad de lluvia, pero el cambio se empieza a sentir, así que no olvides sacar la chamarra del\n armario para abrigarte bien.",
-  "generated_at": "2026-12-23T01:49:23.694844-06:00",
-  "weather_time": "2026-12-23T01:45",
+  "text": "¡Atención, Tempoal! Viene en camino el frente frío número 14 y el cambio se empieza a sentir desde mañana jueves con un descenso marcado en la temperatura. Hoy miércoles empezamos con niebla y una mañana cálida de 22°, alcanzando una máxima de 31° por la tarde con cielo despejado y un ambiente muy caluroso. Por la noche se nublará y puede caer alguna llovizna, acompañada de viento muy fuerte con ráfagas intensas, por lo que es momento de asegurar cosas sueltas en casa. Preparen una buena chamarra desde hoy porque el ambiente fresco está a la vuelta de la esquina.",
+  "generated_at": "2026-12-23T07:51:53.380655-06:00",
+  "weather_time": "2026-12-23T07:45",
+  "huella_datos": [
+    [
+      "2026-12-23",
+      32,
+      19,
+      0,
+      0,
+      4
+    ],
+    [
+      "2026-12-24",
+      20,
+      16,
+      0,
+      2,
+      2
+    ],
+    [
+      "2026-12-25",
+      18,
+      14,
+      0,
+      0,
+      1
+    ]
+  ],
   "source": "Gemini"
 }
