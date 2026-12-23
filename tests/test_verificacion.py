@@ -304,3 +304,37 @@ class TestSmnMunicipal(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestAuditoria23Dic(unittest.TestCase):
+    """Casos exactos auditoría 23 dic 2026."""
+    def _ctx(self, fase):
+        datos = datos_22dic()
+        return contexto_desde_datos(
+            datos=datos,
+            corroboracion={"frente_numero": 14,
+                           "menciona_veracruz": True,
+                           "fenomenos": {"norte": True}},
+            fase_info={"fase": fase}, rels_default=[0, 1])
+
+    def test_frente_manana_rechazado_en_curso(self):
+        malo = ("Frente frío mañana en Tempoal, el cambio drástico "
+                "empieza mañana con viento fuerte del norte.")
+        self.assertTrue(verificar_texto(malo, self._ctx("en_curso")))
+
+    def test_manana_mas_frio_permitido_en_curso(self):
+        bueno = ("El frente frío número 14 está entrando hoy con "
+                 "viento fuerte del norte; mañana será el día más "
+                 "frío, aseguren cosas sueltas.")
+        self.assertEqual(verificar_texto(bueno, self._ctx("en_curso")),
+                         [])
+
+    def test_palabra_partida_y_haras_rechazados(self):
+        malo = "¡At/ención en Tempoal! Harás caluroso por la mañana."
+        motivos = verificar_texto(malo, self._ctx("en_curso"))
+        self.assertTrue(any("partida" in m for m in motivos))
+        self.assertTrue(any("harás" in m for m in motivos))
+
+    def test_probabilidad_de_lluvia_rechazada(self):
+        malo = "No hay probabilidad de lluvia hoy en Tempoal."
+        self.assertTrue(verificar_texto(malo, self._ctx("en_curso")))

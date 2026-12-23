@@ -181,15 +181,16 @@ class TestConclusiones(unittest.TestCase):
         self.assertEqual(caption.count("•"), 3)
         self.assertNotIn("Hoy lloverá", caption)
 
-    def test_caption_largo_recorta_viñetas_no_la_narrativa(self):
-        # Narrativa de ~900 caracteres: el total pasa de 1000, así
-        # que se quitan las viñetas y la narrativa queda intacta.
+    def test_caption_largo_recorta_narrativa_no_bloques(self):
+        # Auditoría 23 dic 2026: los 3 bloques son obligatorios;
+        # se recorta la narrativa, nunca se tira la noche.
         narrativa = ("Hoy lloverá todo el día. " * 36).strip()
         caption = generar_caption_tarjeta(
             _datos_ejemplo(), narrativa_dia=narrativa)
         self.assertLessEqual(len(caption), 1000)
-        self.assertIn(narrativa, caption)
-        self.assertNotIn("•", caption)
+        self.assertEqual(caption.count("•"), 3)
+        for bloque in ("POR LA MAÑANA", "TARDE", "NOCHE"):
+            self.assertIn(bloque, caption)
 
     def test_caption_narrativa_enorme_se_recorta_por_palabras(self):
         # Narrativa de ~1100 caracteres: ni sola cabe, así que se
@@ -198,8 +199,8 @@ class TestConclusiones(unittest.TestCase):
         caption = generar_caption_tarjeta(
             _datos_ejemplo(), narrativa_dia=narrativa)
         self.assertLessEqual(len(caption), 1000)
-        self.assertNotIn("•", caption)
-        self.assertTrue(caption.rstrip().endswith("…"))
+        self.assertEqual(caption.count("•"), 3)
+        self.assertIn("…", caption)
         self.assertIn("Hoy lloverá todo el día", caption)
 
 
@@ -614,3 +615,15 @@ class TestDecoracionDiciembre(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class TestCaptionBloquesObligatorios(unittest.TestCase):
+    def test_narrativa_larga_no_se_come_la_noche(self):
+        narrativa = ("El frente frío número 14 está entrando hoy "
+                     "con viento fuerte del norte y descenso de "
+                     "temperatura. " * 12)
+        caption = generar_caption_tarjeta(
+            _datos_ejemplo(), narrativa_dia=narrativa)
+        self.assertLessEqual(len(caption), 1000)
+        for bloque in ("POR LA MAÑANA", "TARDE", "NOCHE"):
+            self.assertIn(bloque, caption)
