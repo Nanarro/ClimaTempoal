@@ -151,7 +151,7 @@ def generar_interpretacion_web(base_dir=None, forzar=False):
         edad_max = EDAD_MINIMA_MINUTOS
         try:
             from .narrador import determinar_fase_frente
-            if determinar_fase_frente(datos).get("fase") in (
+            if determinar_fase_frente(datos, corroboracion).get("fase") in (
                     "futura", "en_curso"):
                 edad_max = 60
         except Exception:
@@ -171,7 +171,7 @@ def generar_interpretacion_web(base_dir=None, forzar=False):
                                                verificar_texto)
                     ctx = contexto_desde_datos(
                         datos=datos, corroboracion=corroboracion,
-                        fase_info=determinar_fase_frente(datos),
+                        fase_info=determinar_fase_frente(datos, corroboracion),
                         rels_default=[0, 1])
                     motivos = verificar_texto(
                         guardada.get("text") or "", ctx)

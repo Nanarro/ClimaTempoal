@@ -230,8 +230,9 @@ class TestAutocorreccion(unittest.TestCase):
                 "precipitation": [0.0] * len(horas),
                 "weather_code": [1] * len(horas),
                 "wind_speed_10m": [8.0] * len(horas),
-                "wind_direction_10m": [350.0] * len(horas),
-                "wind_gusts_10m": [45.0] * len(horas),
+                "wind_direction_10m": [90.0] * 48 + [350.0] * 48,
+                "wind_gusts_10m": [15.0] * 48 + [45.0] * 24
+                + [55.0] * 24,
                 "surface_pressure": [1015.0] * len(horas),
                 "visibility": [20000] * len(horas),
                 "uv_index": [5.0] * len(horas),
@@ -338,3 +339,199 @@ class TestAuditoria23Dic(unittest.TestCase):
     def test_probabilidad_de_lluvia_rechazada(self):
         malo = "No hay probabilidad de lluvia hoy en Tempoal."
         self.assertTrue(verificar_texto(malo, self._ctx("en_curso")))
+
+
+def datos_23dic_web():
+    """23 dic 2026 web: frente entrando hoy, tarde bloque 27°.
+
+    Hoy cálido al mediodía (máxima diaria 31°) pero el bloque
+    tarde que muestra la tarjeta/web promedia 27° y la noche 21°
+    con llovizna; mañana jueves máxima 20°. Viento fuerte hoy
+    del noreste (no norte franco) y lluvia solo llovizna: la
+    señal local sola decía futura.
+    """
+    fechas = ["2026-12-23", "2026-12-24", "2026-12-25"]
+    horas = [f"{f}T{h:02d}:00" for f in fechas for h in range(24)]
+    temps_hoy = ([20.0] * 6
+                 + [20.0, 21.0, 22.0, 24.0, 26.0, 28.0]
+                 + [31.0, 30.0, 28.0, 27.0, 25.0, 21.0]
+                 + [21.0] * 6)
+    return {
+        "current": {"time": "2026-12-23T07:51",
+                    "temperature_2m": 21.0,
+                    "apparent_temperature": 21.0,
+                    "relative_humidity_2m": 80, "weather_code": 45,
+                    "wind_speed_10m": 20.0},
+        "hourly": {
+            "time": horas,
+            "temperature_2m": temps_hoy + [18.0] * 48,
+            "apparent_temperature": temps_hoy + [18.0] * 48,
+            "precipitation_probability": [40] * 24 + [20] * 48,
+            "precipitation": [0.1] * 24 + [0.0] * 48,
+            "weather_code": [51] * 24 + [2] * 48,
+            "wind_speed_10m": [25.0] * 24 + [15.0] * 48,
+            "wind_direction_10m": [60.0] * 24 + [350.0] * 48,
+            "wind_gusts_10m": [55.0] * 24 + [40.0] * 48,
+            "surface_pressure": [1012.0] * len(horas),
+            "cloud_cover": [60] * len(horas),
+            "uv_index": [4.0] * len(horas),
+        },
+        "daily": {
+            "time": fechas,
+            "temperature_2m_max": [31.0, 20.0, 19.0],
+            "temperature_2m_min": [16.0, 15.0, 12.0],
+            "apparent_temperature_max": [31.0, 20.0, 19.0],
+            "apparent_temperature_min": [16.0, 15.0, 12.0],
+            "precipitation_sum": [1.0, 0.5, 0.0],
+            "precipitation_probability_max": [40, 30, 10],
+            "weather_code": [51, 2, 1],
+            "wind_speed_10m_max": [30.0, 25.0, 15.0],
+            "wind_gusts_10m_max": [55.0, 50.0, 30.0],
+            "wind_direction_10m_dominant": [60.0, 350.0, 350.0],
+            "uv_index_max": [5.0] * 3,
+            "sunrise": [f + "T07:00" for f in fechas],
+            "sunset": [f + "T18:00" for f in fechas],
+        },
+        "daily_previos": {
+            "time": ["2026-12-21", "2026-12-22"],
+            "temperature_2m_max": [30.0, 30.0],
+            "temperature_2m_min": [16.0, 16.0],
+            "precipitation_sum": [0.0, 0.0],
+            "precipitation_probability_max": [0, 0],
+            "wind_gusts_10m_max": [15.0, 15.0],
+            "wind_direction_10m_dominant": [90.0, 90.0],
+            "weather_code": [1, 1],
+        },
+    }
+
+
+SMN_23DIC = {
+    "frente_numero": 14, "numero_aviso": "712",
+    "menciona_veracruz": True, "menciona_tamaulipas": True,
+    "menciona_region": True,
+    "fenomenos": {"norte": True, "frio": True, "lluvia": True},
+    "municipal": {
+        "2026-12-23": {"tmax": 31.0, "tmin": 16.0, "prec": 1.0,
+                       "probprec": 40.0, "rafagas": 55.0,
+                       "direccion": 60.0, "desciel": "Nublado"},
+        "2026-12-24": {"tmax": 20.0, "tmin": 15.0, "prec": 0.5,
+                       "probprec": 30.0, "rafagas": 50.0,
+                       "direccion": 350.0, "desciel": "Nublado"},
+    },
+}
+
+TEXTO_WEB_MALO_23 = (
+    "Viene en camino el frente frío número 14 y el cambio se "
+    "empieza a sentir desde mañana jueves, con máxima de 31° "
+    "por la tarde. Aseguren cosas sueltas y chamarra buena.")
+TEXTO_WEB_BUENO_23 = (
+    "El frente frío número 14 está entrando hoy miércoles con "
+    "viento fuerte del norte; aseguren cosas sueltas. Por la "
+    "tarde estará cálido con 27° y por la noche refrescará a "
+    "21° con posible llovizna. Mañana jueves será el día más "
+    "frío, con máxima de 20°, chamarra buena.")
+
+
+class TestWeb23Dic(unittest.TestCase):
+    """Web regenerada 07:51 del 23 dic: fase y grado de bloque."""
+
+    def _ctx(self, fase_info=None):
+        from src.narrador import determinar_fase_frente
+        datos = datos_23dic_web()
+        return contexto_desde_datos(
+            datos=datos, corroboracion=SMN_23DIC,
+            fase_info=fase_info or determinar_fase_frente(
+                datos, SMN_23DIC),
+            fechas_permitidas=["2026-12-23", "2026-12-24",
+                               "2026-12-25"],
+            rels_default=[0, 1])
+
+    def test_fase_en_curso_con_smn_y_viento_hoy(self):
+        from src.narrador import determinar_fase_frente
+        datos = datos_23dic_web()
+        # Sin SMN la señal local sola lo dejaba en futura: esa
+        # era la causa. Con SMN región+norte y viento fuerte hoy
+        # en Tempoal, entra hoy aunque la caída sea mañana.
+        self.assertEqual(
+            determinar_fase_frente(datos)["fase"], "futura")
+        info = determinar_fase_frente(datos, SMN_23DIC)
+        self.assertEqual(info["fase"], "en_curso")
+        self.assertTrue(info["viento_fuerte_hoy"])
+        self.assertTrue(info["smn_region_hoy"])
+
+    def test_contexto_sube_fase_aunque_caller_olvide_smn(self):
+        ctx = self._ctx(fase_info={"fase": "futura"})
+        self.assertEqual(ctx["fase"], "en_curso")
+
+    def test_texto_web_malo_rechazado_fase_y_bloque(self):
+        motivos = verificar_texto(TEXTO_WEB_MALO_23, self._ctx())
+        self.assertTrue(any("fase" in m for m in motivos), motivos)
+        self.assertTrue(any("bloque tarde" in m and "27°" in m
+                            for m in motivos), motivos)
+
+    def test_desde_manana_rechazado_en_curso(self):
+        malo = ("El frente frío número 14 y el cambio se empieza "
+                "a sentir desde mañana jueves, con viento fuerte "
+                "del norte; aseguren cosas sueltas.")
+        motivos = verificar_texto(malo, self._ctx())
+        self.assertTrue(any("fase" in m for m in motivos), motivos)
+
+    def test_texto_web_bueno_pasa(self):
+        self.assertEqual(
+            verificar_texto(TEXTO_WEB_BUENO_23, self._ctx()), [])
+
+    def test_grado_bloque_no_es_maxima_diaria(self):
+        # 31° sí es la máxima diaria/SMN de hoy, pero no el grado
+        # del bloque tarde mostrado (27°): con alcance de bloque
+        # se rechaza; sin bloque, como máxima de hoy, pasa.
+        malo = ("El frente frío número 14 está entrando hoy con "
+                "viento fuerte del norte y máxima de 31° por la "
+                "tarde; aseguren cosas sueltas.")
+        self.assertTrue(any("bloque tarde" in m for m in
+                            verificar_texto(malo, self._ctx())))
+        bueno = ("El frente frío número 14 está entrando hoy con "
+                 "viento fuerte del norte; la máxima de hoy es "
+                 "31° y por la noche refrescará a 21°, aseguren "
+                 "cosas sueltas y chamarra.")
+        self.assertEqual(verificar_texto(bueno, self._ctx()), [])
+
+    def test_prompt_dice_entrando_hoy_y_grado_bloque(self):
+        from src.narrador import construir_prompt_dia
+        prompt = construir_prompt_dia(
+            datos_23dic_web(), corroboracion=SMN_23DIC)
+        self.assertIn("está entrando HOY", prompt)
+        self.assertNotIn("viene en camino hacia Tempoal", prompt)
+        self.assertIn("grado que muestra la tarjeta/web en este "
+                      "bloque: 27°", prompt)
+
+    def test_narrativa_web_autocorrige(self):
+        respuestas = iter([TEXTO_WEB_MALO_23, TEXTO_WEB_BUENO_23])
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "k"}), \
+                patch("src.narrador.llamar_gemini",
+                      lambda *a, **k: next(respuestas)):
+            texto = obtener_narrativa_dia(
+                datos_23dic_web(), api_key="k", groq_api_key="",
+                corroboracion=SMN_23DIC)
+        self.assertEqual(texto, TEXTO_WEB_BUENO_23)
+
+    def test_vigilancia_titulo_hoy_con_smn(self):
+        from src.vigilancia import ajustar_eventos_por_fase
+        datos = datos_23dic_web()
+        # En vigilancia daily[0]=ayer, daily[1]=hoy.
+        daily = datos["daily"]
+        datos_vig = dict(datos)
+        datos_vig["daily"] = {
+            k: ([None] + list(v) if isinstance(v, list) else v)
+            for k, v in daily.items()}
+        datos_vig["daily"]["time"] = ["2026-12-22"] + daily["time"]
+        datos_vig["daily_previos"] = {
+            k: list(v) for k, v in datos["daily_previos"].items()}
+        eventos = [{"tipo": "frente_frio", "fecha": "2026-12-24",
+                    "severidad": 2,
+                    "titulo": "Frente frío mañana en Tempoal",
+                    "detalle": "Cae la temperatura.",
+                    "preparar": "Chamarra."}]
+        salida = ajustar_eventos_por_fase(
+            eventos, datos_vig, SMN_23DIC)
+        self.assertEqual(salida[0]["titulo"],
+                         "Frente frío hoy en Tempoal")

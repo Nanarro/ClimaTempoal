@@ -157,16 +157,30 @@ def construir_prompt(daily, ensemble_resumen=None,
     # Fase en la semana: una caída futura se anuncia como cambio
     # que viene ese día; el aire residual solo va DESPUÉS de la
     # caída, nunca antes (misma clase de error que el 22 dic).
-    for i in range(1, min(7, len(tiempos))):
-        if i < len(tmax) and tmax[i] is not None and tmax[i - 1] is not None:
-            if _num(tmax[i - 1]) - _num(tmax[i]) >= 5:
-                lineas.append(
-                    "- Ojo: la caída fuerte de temperatura llega el "
-                    f"día {i + 1} de la lista. Antes de ese día el "
-                    "frente viene en camino; nunca digas que ya pasó "
-                    "o que dejó aire frío antes de la caída. El aire "
-                    "frío residual se menciona solo después.")
-                break
+    # Si el SMN confirma el frente en la región hoy y ya sopla
+    # fuerte en Tempoal, está entrando HOY aunque la caída fuerte
+    # de máxima sea mañana (web 23 dic 2026): el panorama tampoco
+    # puede decir «viene en camino».
+    fase_semana = determinar_fase_frente(
+        {'daily': daily}, corroboracion).get('fase')
+    if fase_semana == 'en_curso':
+        lineas.append(
+            "- Ojo: el frente está entrando HOY en Tempoal (SMN lo "
+            "confirma en la región y ya hay viento fuerte local); "
+            "mañana es el frío más fuerte. Nunca digas que viene "
+            "en camino, que el cambio empieza mañana ni que ya "
+            "pasó o dejó aire frío.")
+    else:
+        for i in range(1, min(7, len(tiempos))):
+            if i < len(tmax) and tmax[i] is not None and tmax[i - 1] is not None:
+                if _num(tmax[i - 1]) - _num(tmax[i]) >= 5:
+                    lineas.append(
+                        "- Ojo: la caída fuerte de temperatura llega el "
+                        f"día {i + 1} de la lista. Antes de ese día el "
+                        "frente viene en camino; nunca digas que ya pasó "
+                        "o que dejó aire frío antes de la caída. El aire "
+                        "frío residual se menciona solo después.")
+                    break
 
     if corroboracion and corroboracion.get('frente_numero'):
         lineas.append(
@@ -615,7 +629,8 @@ def obtener_narrativa_semanal(daily, ensemble=None, api_key=None,
                                   corroboracion=corroboracion)
         ctx = contexto_desde_datos(
             daily=daily, corroboracion=corroboracion,
-            fase_info=determinar_fase_frente({'daily': daily}),
+            fase_info=determinar_fase_frente({'daily': daily},
+                                         corroboracion),
             fechas_permitidas=(daily.get('time') or [])[:7],
             rels_default=list(range(min(7, len(daily.get('time') or [])))))
         return _generar_con_compuerta(
@@ -748,7 +763,7 @@ def _serie_frente(datos):
     return serie, daily, idx_hoy
 
 
-def determinar_fase_frente(datos):
+def determinar_fase_frente(datos, corroboracion=None):
     """
     Fase local de un frente frío corroborado, por datos de Tempoal.
 
@@ -764,6 +779,13 @@ def determinar_fase_frente(datos):
       se avisa el que viene sin negar el aire residual de hoy.
     - "en_curso": hoy ya hay norte/lluvia de frente y el cambio
       fuerte sigue mañana, o hoy entra sin ser aún día frío.
+      También si el SMN confirma hoy el frente en la región
+      (Veracruz/Tamaulipas, evento de norte) y en Tempoal ya hay
+      viento fuerte hoy, aunque la caída fuerte de máxima sea
+      mañana (web 23 dic 2026: decía «viene en camino… desde
+      mañana» con el frente 14 entrando hoy; la señal local sola
+      no lo vio porque el viento era del noreste y la lluvia era
+      solo llovizna).
     - "pasada": entrada con caída/norte/lluvia ayer o antier y hoy
       residual, u hoy fresco/frío sin cambio futuro.
     - "sin_evidencia": sin entrada previa, hoy cálido y tranquilo
@@ -779,7 +801,9 @@ def determinar_fase_frente(datos):
              "tmax_hoy": None, "tmax_cambio": None,
              "tmin_cambio": None, "residual_previo": False,
              "etiqueta_entrada_previa": None,
-             "tmax_ayer": None, "tmax_antier": None}
+             "tmax_ayer": None, "tmax_antier": None,
+             "viento_fuerte_hoy": False,
+             "smn_region_hoy": False}
     try:
         datos = datos or {}
         serie, daily, idx_hoy = _serie_frente(datos)
@@ -830,6 +854,35 @@ def determinar_fase_frente(datos):
         norte_hoy_horario = any(
             _es_norte_dir(dirs_hoy[i]) and (rafagas_hoy[i] or 0) >= 40
             for i in range(min(len(dirs_hoy), len(rafagas_hoy))))
+        # Viento fuerte HOY en Tempoal, venga del norte o del
+        # noreste (el frente entrando por el golfo sopla NE antes
+        # de girar a norte): ráfaga fuerte a secas, o ráfaga media
+        # del cuadrante norte-noreste.
+        def _cuadrante_norte(direccion):
+            return direccion is not None and (
+                direccion >= 315 or direccion <= 90)
+        rafaga_hoy = max(
+            [r for r in rafagas_hoy if r is not None]
+            + [valor(0, 'wind_gusts_10m_max') or 0])
+        viento_fuerte_hoy = bool(
+            rafaga_hoy >= 45
+            or (_cuadrante_norte(
+                    valor(0, 'wind_direction_10m_dominant'))
+                and rafaga_hoy >= 35)
+            or any(_cuadrante_norte(dirs_hoy[i])
+                   and (rafagas_hoy[i] or 0) >= 40
+                   for i in range(min(len(dirs_hoy),
+                                      len(rafagas_hoy)))))
+        # SMN hoy en la región: frente numerado + Veracruz/
+        # Tamaulipas + fenómeno de norte en el aviso vigente.
+        corr = corroboracion or {}
+        fenomenos = corr.get('fenomenos') or {}
+        smn_region_hoy = bool(
+            corr.get('frente_numero')
+            and (corr.get('menciona_veracruz')
+                 or corr.get('menciona_tamaulipas')
+                 or corr.get('menciona_region'))
+            and (fenomenos.get('norte') or corr.get('norte_rachas')))
         hoy_senal = bool(senal(0) or norte_hoy_horario
                          or (probs_hoy and max(probs_hoy) >= 60
                              and (valor(0, 'precipitation_sum')
@@ -878,10 +931,22 @@ def determinar_fase_frente(datos):
                 entrada_previa = rel
                 break
 
-        if cambio is not None and hoy_senal:
+        caida_manana = (
+            tmax[0] - tmax[1]
+            if tmax[0] is not None and tmax[1] is not None else 0)
+        if cambio is not None and (
+                hoy_senal
+                or (smn_region_hoy and viento_fuerte_hoy)):
             fase = "en_curso"
         elif cambio is not None:
             fase = "futura"
+        elif smn_region_hoy and viento_fuerte_hoy \
+                and caida_manana >= 3 and not hoy_fresco:
+            # Sin caída «de frente» mañana según el umbral, pero el
+            # SMN pone el frente en la región hoy, ya sopla fuerte
+            # en Tempoal y mañana baja: está entrando hoy.
+            fase = "en_curso"
+            cambio = 1
         elif hoy_senal and not hoy_fresco:
             fase = "en_curso"
         elif entrada_previa is not None:
@@ -932,6 +997,8 @@ def determinar_fase_frente(datos):
             "etiqueta_entrada_previa": etiqueta(entrada_previa),
             "tmax_ayer": tmax[-1],
             "tmax_antier": tmax[-2],
+            "viento_fuerte_hoy": viento_fuerte_hoy,
+            "smn_region_hoy": smn_region_hoy,
         }
     except Exception:
         return vacio
@@ -945,7 +1012,7 @@ def texto_respaldo_frente(datos, corroboracion, fase_info=None):
     """
     if not corroboracion or not corroboracion.get('frente_numero'):
         return None
-    info = fase_info or determinar_fase_frente(datos)
+    info = fase_info or determinar_fase_frente(datos, corroboracion)
     fase = info.get("fase")
     numero = corroboracion['frente_numero']
     tmax_cambio = info.get("tmax_cambio")
@@ -1047,7 +1114,10 @@ def construir_prompt_dia(datos, ensemble=None, corroboracion=None):
                 f"lluvia {round(_num(prob))}%"
                 + (" (ensemble ECMWF)" if ensemble is not None else ""))
         if temp_media is not None:
-            partes.append(f"{round(_num(temp_media), 1)} °C de media")
+            partes.append(
+                f"{round(_num(temp_media), 1)} °C de media "
+                f"(grado que muestra la tarjeta/web en este bloque: "
+                f"{round(_num(temp_media))}°)")
         if (sens_media is not None and temp_media is not None
                 and abs(_num(sens_media) - _num(temp_media)) >= 3):
             partes.append(f"se sentirá de {round(_num(sens_media), 1)} °C")
@@ -1171,7 +1241,7 @@ def construir_prompt_dia(datos, ensemble=None, corroboracion=None):
 
     if corroboracion and corroboracion.get('frente_numero'):
         numero = corroboracion['frente_numero']
-        info = determinar_fase_frente(datos)
+        info = determinar_fase_frente(datos, corroboracion)
         fase = info["fase"]
         if fase == "futura":
             inicio = info.get("etiqueta_inicio") or "mañana"
@@ -1269,7 +1339,12 @@ def construir_prompt_dia(datos, ensemble=None, corroboracion=None):
         "dirección (la dominante del día) o di 'variable' si cambia: "
         "no juntes dos direcciones en una frase, y no mezcles la "
         "velocidad sostenida con las ráfagas en un solo número. "
-        "Las temperaturas van con número y grado, ejemplo 16°, nunca en letra. Revisa tu ortografía y mayúsculas antes de responder. No saludes ni te presentes, solo la actualización.")
+        "Las temperaturas van con número y grado, ejemplo 16°, nunca en letra. "
+        "Si citas un grado de un bloque (por la mañana, por la tarde, "
+        "por la noche), usa el grado que muestra la tarjeta/web en ese "
+        "bloque, no la máxima de las 24 h ni la de otro modelo: si las "
+        "fuentes difieren más de 2°, no pongas grado exacto de ese "
+        "bloque o pon el del bloque. Revisa tu ortografía y mayúsculas antes de responder. No saludes ni te presentes, solo la actualización.")
     return "\n".join(lineas)
 
 
@@ -1286,7 +1361,7 @@ def obtener_narrativa_dia(datos, ensemble=None, api_key=None,
     (Gemini, luego Groq); si ambas fallan, fallback simple por
     fase verificado por construcción, o None.
     """
-    fase_info = determinar_fase_frente(datos)
+    fase_info = determinar_fase_frente(datos, corroboracion)
     fase = fase_info["fase"]
     residual = bool(fase_info.get("residual_previo")
                     and fase == "futura")
@@ -1632,7 +1707,8 @@ def obtener_explicacion_alertas(alertas, api_key=None, modelo=MODELO_GEMINI,
         if datos and (datos.get('daily') or {}).get('time'):
             ctx = contexto_desde_datos(
                 datos=datos, corroboracion=corroboracion,
-                fase_info=determinar_fase_frente(datos),
+                fase_info=determinar_fase_frente(datos,
+                                                 corroboracion),
                 fechas_permitidas=fechas_ventana,
                 rels_default=[0, 1])
             fuente_ctx = contexto_desde_alertas(alertas)
