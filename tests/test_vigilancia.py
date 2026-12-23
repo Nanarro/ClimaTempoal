@@ -145,8 +145,17 @@ class TestFaseFrenteVigilancia(unittest.TestCase):
 
         with patch.dict(os.environ, {"GEMINI_API_KEY": "k"}):
             with patch("src.narrador.llamar_gemini", falso_gemini):
+                # Hoy cálido y tranquilo, caída mañana: futura real.
+                datos = datos_base(
+                    tmax=(29, 29, 20, 19), tmin=(20, 20, 14, 12),
+                    lluvia_mm=(0, 0, 5, 0),
+                    lluvia_prob=(0, 0, 70, 0),
+                    rafagas=(12, 12, 50, 30),
+                    codigo=(1, 1, 61, 1))
+                datos["daily"]["wind_direction_10m_dominant"] = \
+                    [90, 90, 350, 0]
                 texto, ia = diagnosticar_con_ia(
-                    eventos, datos_base(),
+                    eventos, datos,
                     corroboracion={"frente_numero": 14})
         self.assertEqual(ia, "IA verificada")
         self.assertIn("viene en camino", prompts[0])
@@ -365,3 +374,28 @@ class TestRioPicoYPluvial(unittest.TestCase):
         daily["temperature_2m_max"] = [30, 40]
         self.assertTrue(any("golpe de calor" in a
                             for a in analizar_riesgos_climaticos(daily)))
+
+
+class TestAuditoria23DicVigilancia(unittest.TestCase):
+    def test_evento_manana_con_entrada_hoy_se_nombra_hoy(self):
+        from src.vigilancia import ajustar_eventos_por_fase
+        # daily[0]=ayer cálido, hoy entra (norte+lluvia, 27°),
+        # mañana caída a 20°: fase en_curso, no futura.
+        datos = datos_base(
+            tmax=(30, 27, 20, 19), tmin=(18, 21, 16, 15),
+            lluvia_mm=(0, 3, 1, 0), lluvia_prob=(0, 60, 20, 0),
+            rafagas=(15, 55, 60, 20), codigo=(1, 61, 2, 1))
+        datos["daily"]["wind_direction_10m_dominant"] = [90, 350, 0, 90]
+        eventos = [{"tipo": "frente_frio", "fecha": "2026-12-15",
+                    "severidad": 3,
+                    "titulo": "Frente frío mañana en Tempoal",
+                    "detalle": "La máxima cae de 27° a 20°.",
+                    "preparar": "Chamarra gruesa."}]
+        salida = ajustar_eventos_por_fase(eventos, datos)
+        self.assertIn("hoy", salida[0]["titulo"])
+        self.assertNotIn("mañana en Tempoal", salida[0]["titulo"])
+        self.assertIn("mañana será el día más frío",
+                      salida[0]["detalle"])
+        # id/fecha anti-spam intactos, original sin mutar
+        self.assertEqual(salida[0]["fecha"], "2026-12-15")
+        self.assertIn("mañana", eventos[0]["titulo"])

@@ -854,9 +854,8 @@ def generar_caption_tarjeta(datos, ensemble=None, narrativa_dia=None,
     probabilidad real de lluvia. Sin narrativa (Gemini falló o no hay
     llave), el caption queda como siempre: solo las viñetas.
 
-    Si el total pasara de 1000 caracteres, se recortan las viñetas
-    (nunca la narrativa): primero se quitan viñetas completas y, si
-    aun así no cupiera, se recorta la narrativa por palabras.
+    Si el total pasara de 1000 caracteres, se recorta la narrativa
+    por palabras: las 3 viñetas mañana/tarde/noche nunca se quitan.
     """
     try:
         fecha = formatear_fecha_completa().split(" - ")[0]
@@ -877,27 +876,28 @@ def generar_caption_tarjeta(datos, ensemble=None, narrativa_dia=None,
         caption = "\n".join(lineas)
         if len(caption) <= 1000:
             return caption
-        # Recortar por viñetas completas (de la última a la primera)
-        # para no superar el límite; la narrativa se queda intacta.
-        base = [lineas[0], ""]
-        if narrativa:
-            base.extend([narrativa, ""])
-        if linea_rio:
-            base.extend([linea_rio, ""])
-        recortado = list(base)
-        for viñeta in viñetas:
-            if len("\n".join(recortado + [viñeta])) > 1000:
-                break
-            recortado.append(viñeta)
-        caption = "\n".join(recortado)
-        if len(caption) <= 1000:
-            return caption
-        # Último recurso: la narrativa sola ya pasa el límite. La
-        # línea del río se conserva y se recorta la narrativa.
-        cola = ["", linea_rio] if linea_rio else []
+        # Los 3 bloques mañana/tarde/noche son OBLIGATORIOS: nunca
+        # se tira una viñeta para caber (el 23 dic 2026 el recorte
+        # se comió el renglón de la noche). Se recorta la narrativa
+        # por palabras hasta que quepan fecha + río + 3 bloques.
+        cola = (["", linea_rio] if linea_rio else []) + [""] + viñetas
+        sin_narrativa = "\n".join([lineas[0]] + cola)
+        if not narrativa or len(sin_narrativa) > 1000:
+            # Sin narrativa (o ni así cabe): bloques solos, y si
+            # aún pasa, se acorta cada viñeta conservando su nombre.
+            if len(sin_narrativa) <= 1000:
+                return sin_narrativa
+            cortas = []
+            for viñeta in viñetas:
+                cortas.append(viñeta[:180].rsplit(" ", 1)[0] + "…"
+                              if len(viñeta) > 180 else viñeta)
+            return "\n".join([lineas[0], ""] + cortas)[:1000]
         espacio = 1000 - len("\n".join([lineas[0], "", "…"] + cola))
-        texto = narrativa[:max(espacio, 0)].rsplit(" ", 1)[0].strip() + "…"
-        return "\n".join([lineas[0], "", texto] + cola)
+        texto = narrativa[:max(espacio, 0)].rsplit(" ", 1)[0].strip()
+        if texto:
+            texto += "…"
+            return "\n".join([lineas[0], "", texto] + cola)
+        return sin_narrativa
     except Exception as e:
         logger.error(f"Error generando caption de tarjeta: {e}")
         return "📅 <b>PRONÓSTICO DEL DÍA — TEMPOAL</b>"

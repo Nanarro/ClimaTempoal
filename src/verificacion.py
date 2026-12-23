@@ -51,6 +51,16 @@ _PATRON_FRENTE_FUTURO = re.compile(
 _PATRON_FRENTE_HOY = re.compile(
     r"frente[^.]{0,40}(entra|llega|esta entrando) hoy|"
     r"(entra|llega) hoy[^.]{0,40}frente|hoy entra el frente")
+# «Frente frío mañana» / «el cambio empieza mañana»: afirma que la
+# entrada es mañana. No confundir con «mañana más frío/máxima de
+# 20°» (el frío fuerte de mañana tras entrar hoy, correcto) ni con
+# «por la mañana». Auditoría 23 dic 2026: aviso 01:09 dijo frente
+# mañana cuando el frente 14 ya entraba hoy.
+_PATRON_FRENTE_MANANA = re.compile(
+    r"frente[^.]{0,30}\bmanana\b(?!\s+(sera|estara|habra))|"
+    r"\bmanana\b[^.]{0,30}(entra|llega|viene)[^.]{0,30}frente|"
+    r"(cambio|frente|norte)[^.]{0,40}empieza manana|"
+    r"empieza manana[^.]{0,40}(cambio|frente|norte)")
 
 
 def sin_acentos(texto):
@@ -72,6 +82,7 @@ def fase_contradice_texto(normalizado, fase_frente,
     dice_pasado = bool(_PATRON_FRENTE_PASADO.search(normalizado))
     dice_futuro = bool(_PATRON_FRENTE_FUTURO.search(normalizado))
     dice_hoy = bool(_PATRON_FRENTE_HOY.search(normalizado))
+    dice_manana = bool(_PATRON_FRENTE_MANANA.search(normalizado))
     if (fase_frente in ("futura", "en_curso", "sin_evidencia")
             and dice_pasado and not residual_previo):
         return True
@@ -80,6 +91,8 @@ def fase_contradice_texto(normalizado, fase_frente,
     if fase_frente in ("pasada", "en_curso") and dice_futuro:
         return True
     if fase_frente in ("futura", "pasada") and dice_hoy:
+        return True
+    if fase_frente in ("en_curso", "pasada") and dice_manana:
         return True
     if exigir_mencion and fase_frente in ("futura", "en_curso") \
             and "frente" not in normalizado:
@@ -390,6 +403,19 @@ def verificar_texto(texto, ctx, publico=True, max_lineas=5,
                        "simples, sin números técnicos")
     if not publico and re.search(r"https?://|www\.", norm):
         motivos.append("mete un enlace largo")
+    # Ortografía/gramática básica (auditoría 23 dic 2026):
+    # «¡At/ención» palabra partida con diagonal y «Harás caluroso»
+    # (segunda persona) en renglón de bloque.
+    if re.search(r"[a-zñáéíóú]/[a-zñáéíóú]", texto.lower()):
+        motivos.append("trae una palabra partida con diagonal "
+                       "(ej. «At/ención»); escríbela completa")
+    if re.search(r"\bharas\b|\bharas\s+(caluroso|frio|fresco|"
+                 r"calor|templado)", norm):
+        motivos.append("dice «harás» (segunda persona) para el "
+                       "clima; debe ser «hará» o «ambiente»")
+    if publico and "probabilidad de lluvia" in norm:
+        motivos.append("dice «probabilidad de lluvia», lenguaje "
+                       "técnico; di en palabras si lloverá o no")
 
     corroboracion = ctx.get('corroboracion') or {}
     smn_ok = bool(ctx.get('corroboracion'))

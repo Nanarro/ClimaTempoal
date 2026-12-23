@@ -791,6 +791,17 @@ def _contexto_aviso(eventos, datos, corroboracion=None,
     datos_ctx["daily"] = daily_desde_hoy
     datos_ctx["daily_previos"] = previos
     fase_info = None
+    if not fase_frente:
+        # Sin fase explícita se calcula de la serie antier..pasado:
+        # antes formatear_aviso re-comprobaba sin fase y un aviso
+        # «frente mañana» con frente entrando hoy pasaba (23 dic).
+        try:
+            from .narrador import determinar_fase_frente
+            info = determinar_fase_frente(datos_ctx)
+            fase_frente = info.get("fase")
+            residual_previo = bool(info.get("residual_previo"))
+        except Exception:
+            fase_frente = None
     if fase_frente:
         fase_info = {"fase": fase_frente,
                      "residual_previo": residual_previo}
@@ -898,7 +909,12 @@ def diagnosticar_con_ia(eventos, datos, corroboracion=None):
         residual_previo = bool(info_fase.get("residual_previo"))
         if frente_hoy:
             fase_frente = "en_curso"
-        elif frente_manana:
+        elif frente_manana and fase_frente not in ("en_curso",
+                                                   "pasada"):
+            # El evento fechado mañana es la caída de máxima; si la
+            # serie local ya dice que entra hoy (norte/lluvia hoy),
+            # la fase es en_curso y mañana es el frío más fuerte,
+            # no la llegada (auditoría 23 dic 2026, aviso 01:09).
             fase_frente = "futura"
         numero = (corroboracion or {}).get('frente_numero')
         if not numero:
@@ -989,12 +1005,66 @@ def diagnosticar_con_ia(eventos, datos, corroboracion=None):
         return texto.strip()[:700], "IA verificada"
     return None, None
 
+def ajustar_eventos_por_fase(eventos, datos):
+    """Reconcilia títulos deterministas con la fase real del frente.
+
+    El detector fecha el evento frente_frio el día de la caída de
+    máxima (mañana), pero la entrada puede ser hoy: el título
+    «Frente frío mañana» contradecía la tarjeta «entra hoy» y la
+    compuerta solo verificaba el párrafo de la IA, no el título.
+    Si la fase local es en_curso, el evento se nombra hoy y el
+    detalle aclara que mañana es el frío más fuerte. Devuelve
+    copia; no muta los eventos originales (id/fecha anti-spam
+    intactos)."""
+    try:
+        d = datos["daily"]
+        daily_desde_hoy = {k: (v[1:] if isinstance(v, list) else v)
+                           for k, v in d.items()}
+        previos = datos.get("daily_previos") or {
+            k: (v[:1] if isinstance(v, list) else v)
+            for k, v in d.items()}
+        from .narrador import determinar_fase_frente
+        info = determinar_fase_frente(
+            {"daily": daily_desde_hoy, "daily_previos": previos})
+    except Exception:
+        return list(eventos)
+    if info.get("fase") != "en_curso":
+        return list(eventos)
+    fecha_hoy = (daily_desde_hoy.get("time") or [None])[0]
+    salida = []
+    for ev in eventos:
+        ev = dict(ev)
+        if ev.get("tipo") == "frente_frio" and \
+                ev.get("fecha") != fecha_hoy:
+            ev["titulo"] = "Frente frío hoy en Tempoal"
+            detalle = str(ev.get("detalle") or "")
+            if "mañana" not in detalle.lower():
+                ev["detalle"] = (
+                    "Está entrando hoy con viento fuerte del "
+                    "norte; mañana será el día más frío. "
+                    + detalle).strip()
+        salida.append(ev)
+    return salida
+
+
 def formatear_aviso(eventos, ahora=None, diagnostico=None, nombre_ia=None,
                     corroboracion=None, contexto=None):
     """Un solo bloque legible para la gente, sin tecnicismos."""
     sev = max(e["severidad"] for e in eventos)
     icono = {1: "⚠️", 2: "🚨", 3: "🆘"}[sev]
     lineas = [f"{icono} <b>AVISO PARA TEMPOAL</b>", ""]
+    # Última red: el texto determinista también pasa la compuerta
+    # de fase; un título «frente mañana» con fase en_curso se
+    # corrige a hoy en vez de salir contradictorio.
+    fase_ctx = (contexto or {}).get("fase")
+    if fase_ctx in ("en_curso", "pasada"):
+        eventos = [
+            {**ev,
+             "titulo": str(ev.get("titulo", "")).replace(
+                 "Frente frío mañana", "Frente frío hoy").replace(
+                 "frente frío mañana", "frente frío hoy")}
+            if ev.get("tipo") == "frente_frio" else ev
+            for ev in eventos]
     for ev in eventos:
         lineas.append(f"<b>{ev['titulo']}.</b> {ev['detalle']}")
         lineas.append(f"👉 {ev['preparar']}")
@@ -1080,6 +1150,8 @@ def revisar_alertas(base_dir=None, ahora=None, enviar=True, datos=None,
         if not madrugada or ev["severidad"] >= 3 or ev["fecha"] == hoy
     ]
 
+    a_enviar = ajustar_eventos_por_fase(a_enviar, datos)
+    eventos = ajustar_eventos_por_fase(eventos, datos)
     enviados = []
     if a_enviar:
         ok = True
