@@ -231,8 +231,9 @@ def frase_temperatura(bloque):
     else:
         palabra = "calor extremo"
 
-    if palabra == "agradable":
-        frase = f"ambiente agradable, unos {media:.0f} °C"
+    if palabra in ("agradable", "caluroso", "fresco"):
+        # «hará caluroso/fresco» suena mal; ambiente + adjetivo.
+        frase = f"ambiente {palabra}, unos {media:.0f} °C"
     else:
         frase = f"hará {palabra}, unos {media:.0f} °C"
 

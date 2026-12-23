@@ -14,8 +14,47 @@ from .narrador import obtener_narrativa_dia
 from .utils import logger, obtener_hora_mexico
 
 
+def huella_datos(datos):
+    """Huella de lo que el texto afirma: máximas/mínimas/lluvia/
+    viento de hoy y mañana. Si cambia materialmente (≥2° en una
+    máxima, lluvia que aparece/desaparece, norte que entra), el
+    texto guardado ya no describe los datos y se regenera aunque
+    sea «reciente» (web 23 dic 2026: 32° sin lluvia de la 01:49
+    contra tarjeta 27° con llovizna de las 06:01)."""
+    daily = (datos or {}).get("daily") or {}
+    partes = []
+    for i in range(min(3, len(daily.get("time") or []))):
+        def v(clave):
+            arr = daily.get(clave) or []
+            return arr[i] if i < len(arr) else None
+        partes.append([
+            daily["time"][i],
+            round(v("temperature_2m_max") or 0),
+            round(v("temperature_2m_min") or 0),
+            round(v("precipitation_sum") or 0),
+            round((v("precipitation_probability_max") or 0) / 20),
+            round((v("wind_gusts_10m_max") or 0) / 15),
+        ])
+    return partes
+
+
+def _huella_cambio_material(vieja, nueva):
+    if not vieja or not nueva or len(vieja) != len(nueva):
+        return True
+    for a, b in zip(vieja, nueva):
+        if a[0] != b[0]:
+            return True
+        if abs(a[1] - b[1]) >= 2 or abs(a[2] - b[2]) >= 2:
+            return True
+        if abs(a[3] - b[3]) >= 2 or abs(a[4] - b[4]) >= 2:
+            return True
+        if abs(a[5] - b[5]) >= 1:
+            return True
+    return False
+
+
 def guardar_interpretacion_web(texto, base_dir=None, ahora=None,
-                               weather_time=None):
+                               weather_time=None, huella=None):
     """Guarda el texto de Gemini en docs/data/interpretacion.json."""
     texto = (texto or "").strip()
     if not texto:
@@ -34,6 +73,7 @@ def guardar_interpretacion_web(texto, base_dir=None, ahora=None,
         "text": texto,
         "generated_at": ahora.isoformat(),
         "weather_time": weather_time,
+        "huella_datos": huella,
         "source": "Gemini",
     }
     ruta_temporal = ruta + ".tmp"
@@ -77,16 +117,73 @@ def interpretacion_reciente(base_dir=None, ahora=None,
     return 0 <= edad_minutos < edad_minima_minutos
 
 
-def generar_interpretacion_web(base_dir=None, forzar=False):
-    """Consulta Open-Meteo y Gemini; devuelve el JSON guardado o None."""
-    if not forzar and interpretacion_reciente(base_dir=base_dir):
-        logger.info("🤖 Interpretación web: la guardada es reciente; "
-                    "no se regenera")
+def _leer_guardada(base_dir=None):
+    base_dir = base_dir or os.path.dirname(
+        os.path.dirname(os.path.abspath(__file__)))
+    ruta = os.path.join(base_dir, "docs", "data",
+                        "interpretacion.json")
+    try:
+        with open(ruta, encoding="utf-8") as archivo:
+            return json.load(archivo)
+    except Exception:
         return None
+
+
+def generar_interpretacion_web(base_dir=None, forzar=False):
+    """Consulta Open-Meteo y Gemini; devuelve el JSON guardado o None.
+
+    La guardada solo se conserva si es reciente Y sigue cuadrando
+    con los datos actuales: huella sin cambio material y texto que
+    pasa la compuerta contra hoy. En evento de frente (fase
+    futura/en_curso) la edad máxima baja a 60 minutos."""
     datos = obtener_datos_climaticos(max_reintentos=3)
     if not datos:
         logger.warning("🤖 Interpretación web: sin datos de Open-Meteo")
         return None
+    corroboracion = None
+    try:
+        from .vigilancia import corroborar_con_smn
+        corroboracion = corroborar_con_smn()
+    except Exception:
+        pass
+    if not forzar:
+        guardada = _leer_guardada(base_dir)
+        edad_max = EDAD_MINIMA_MINUTOS
+        try:
+            from .narrador import determinar_fase_frente
+            if determinar_fase_frente(datos).get("fase") in (
+                    "futura", "en_curso"):
+                edad_max = 60
+        except Exception:
+            pass
+        if guardada and interpretacion_reciente(
+                base_dir=base_dir, edad_minima_minutos=edad_max):
+            if _huella_cambio_material(
+                    guardada.get("huella_datos"), huella_datos(datos)):
+                logger.info("🤖 Interpretación web: los datos "
+                            "cambiaron; se regenera aunque sea "
+                            "reciente")
+            else:
+                # Re-comprobar el texto guardado contra datos de hoy
+                try:
+                    from .narrador import determinar_fase_frente
+                    from .verificacion import (contexto_desde_datos,
+                                               verificar_texto)
+                    ctx = contexto_desde_datos(
+                        datos=datos, corroboracion=corroboracion,
+                        fase_info=determinar_fase_frente(datos),
+                        rels_default=[0, 1])
+                    motivos = verificar_texto(
+                        guardada.get("text") or "", ctx)
+                except Exception:
+                    motivos = []
+                if not motivos:
+                    logger.info("🤖 Interpretación web: la guardada "
+                                "es reciente y cuadra; no se "
+                                "regenera")
+                    return None
+                logger.info("🤖 Interpretación web: la guardada ya "
+                            f"no cuadra ({motivos[0]}); se regenera")
 
     ensemble = None
     try:
@@ -96,12 +193,6 @@ def generar_interpretacion_web(base_dir=None, forzar=False):
 
     # Gemini interpreta y Groq respalda si Gemini mete tecnicismos
     # o falla; la web ya no etiqueta quién lo escribió.
-    corroboracion = None
-    try:
-        from .vigilancia import corroborar_con_smn
-        corroboracion = corroborar_con_smn()
-    except Exception:
-        pass
     texto = obtener_narrativa_dia(
         datos,
         ensemble=ensemble,
@@ -117,4 +208,5 @@ def generar_interpretacion_web(base_dir=None, forzar=False):
         texto,
         base_dir=base_dir,
         weather_time=weather_time,
+        huella=huella_datos(datos),
     )
