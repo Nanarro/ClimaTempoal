@@ -54,7 +54,8 @@ def _huella_cambio_material(vieja, nueva):
 
 
 def guardar_interpretacion_web(texto, base_dir=None, ahora=None,
-                               weather_time=None, huella=None):
+                               weather_time=None, huella=None,
+                               auditoria=None):
     """Guarda el texto de Gemini en docs/data/interpretacion.json."""
     texto = (texto or "").strip()
     if not texto:
@@ -75,6 +76,11 @@ def guardar_interpretacion_web(texto, base_dir=None, ahora=None,
         "weather_time": weather_time,
         "huella_datos": huella,
         "source": "Gemini",
+        # Auditoría de fase/corroboración: por qué el texto dice
+        # la fase que dice (23 dic 2026 no se podía saber sin
+        # reproducir en vivo; el campo que fallaba era
+        # fenomenos.norte del parser SMN).
+        "auditoria": auditoria,
     }
     ruta_temporal = ruta + ".tmp"
     with open(ruta_temporal, "w", encoding="utf-8") as archivo:
@@ -204,9 +210,35 @@ def generar_interpretacion_web(base_dir=None, forzar=False):
         return None
 
     weather_time = (datos.get("current") or {}).get("time")
+    auditoria = None
+    try:
+        from .narrador import determinar_fase_frente
+        info = determinar_fase_frente(datos, corroboracion)
+        corr = corroboracion or {}
+        auditoria = {
+            "fase": info.get("fase"),
+            "viento_fuerte_hoy": info.get("viento_fuerte_hoy"),
+            "rafaga_hoy": info.get("rafaga_hoy"),
+            "smn_region_hoy": info.get("smn_region_hoy"),
+            "smn_desde": info.get("smn_desde"),
+            "tmax_hoy": info.get("tmax_hoy"),
+            "tmax_cambio": info.get("tmax_cambio"),
+            "smn_frente": corr.get("frente_numero"),
+            "smn_aviso": corr.get("numero_aviso"),
+            "smn_fecha_aviso": corr.get("fecha_aviso_iso")
+            or corr.get("fecha_aviso"),
+            "smn_veracruz": corr.get("menciona_veracruz"),
+            "smn_tamaulipas": corr.get("menciona_tamaulipas"),
+            "smn_fenomeno_norte": bool(
+                (corr.get("fenomenos") or {}).get("norte")),
+        }
+        logger.info(f"🤖 Interpretación web auditoría: {auditoria}")
+    except Exception:
+        pass
     return guardar_interpretacion_web(
         texto,
         base_dir=base_dir,
         weather_time=weather_time,
         huella=huella_datos(datos),
+        auditoria=auditoria,
     )
