@@ -12,23 +12,23 @@
    "lluvia_mm": 0.0
   },
   "2026-12-23": {
-   "tmax": 31.7,
-   "tmin": 19.4,
-   "lluvia_prob": 6,
+   "tmax": 31.0,
+   "tmin": 19.5,
+   "lluvia_prob": 2,
    "lluvia_mm": 0.0
   },
   "2026-12-24": {
    "tmax": 19.7,
-   "tmin": 16.3,
-   "lluvia_prob": 43,
-   "lluvia_mm": 0.0
+   "tmin": 15.8,
+   "lluvia_prob": 37,
+   "lluvia_mm": 0.2
   },
   "2026-12-25": {
-   "tmax": 18.5,
-   "tmin": 14.5,
-   "lluvia_prob": 4,
+   "tmax": 19.8,
+   "tmin": 14.3,
+   "lluvia_prob": 2,
    "lluvia_mm": 0.0
   }
  },
- "ultima_revision": "2026-12-23T08:49:52.243341-06:00"
+ "ultima_revision": "2026-12-23T14:36:59.061599-06:00"
 }
