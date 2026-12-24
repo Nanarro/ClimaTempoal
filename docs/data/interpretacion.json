@@ -1,7 +1,7 @@
 {
-  "text": "¡Atención en Tempoal! El frente frío número 14 está entrando hoy, trayendo consigo viento muy fuerte: asegúrate de amarrar bien láminas, lonas y objetos sueltos en los patios. Hoy tendremos un ambiente cálido de 27° por la tarde, pero prepárate porque refrescará por la noche con 20°, así que saca la chamarra desde ahorita. No lloverá en todo el día, comenzando la mañana con algo de niebla y un cielo que irá despejándose. Mañana jueves el panorama cambia drásticamente con un marcado descenso en la temperatura, alcanzando una máxima de 20° y mínima de 16°, con posibilidad de lluvia.",
-  "generated_at": "2026-12-23T15:17:13.264785-06:00",
-  "weather_time": "2026-12-23T15:15",
+  "text": "¡Atención en Tempoal! Hoy entra el frente frío número 14, así que prepárense porque tendremos viento muy fuerte que amerita asegurar objetos sueltos y sacar la chamarra desde temprano. Comenzamos la mañana con niebla y 22°, para dar paso a una tarde despejada y calurosa de 27°, sin lluvia esperada. Por la noche el cielo se nublará con 21°, cerrando un día de contrastes donde la ropa abrigadora será indispensable.",
+  "generated_at": "2026-12-23T19:51:29.087047-06:00",
+  "weather_time": "2026-12-23T19:45",
   "huella_datos": [
     [
       "2026-12-23",
@@ -21,7 +21,7 @@
     ],
     [
       "2026-12-25",
-      20,
+      19,
       14,
       0,
       0,
@@ -32,11 +32,11 @@
   "auditoria": {
     "fase": "en_curso",
     "viento_fuerte_hoy": true,
-    "rafaga_hoy": 50.0,
+    "rafaga_hoy": 50.4,
     "smn_region_hoy": true,
     "smn_desde": "2026-12-23",
-    "tmax_hoy": 31.0,
-    "tmax_cambio": 19.7,
+    "tmax_hoy": 31.3,
+    "tmax_cambio": 19.9,
     "smn_frente": 14,
     "smn_aviso": "357",
     "smn_fecha_aviso": "2026-12-23",
