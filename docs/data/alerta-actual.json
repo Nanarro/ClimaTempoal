@@ -1,5 +1,5 @@
 {
- "actualizada": "2026-12-25T11:39:54.331452-06:00",
+ "actualizada": "2026-12-25T16:46:15.562045-06:00",
  "eventos": [
   {
    "id": "frio:2026-12-26",
@@ -7,7 +7,7 @@
    "fecha": "2026-12-26",
    "severidad": 1,
    "titulo": "Frío fuerte mañana en Tempoal",
-   "detalle": "Mínima de 11° y máxima de solo 24°.",
+   "detalle": "Mínima de 12° y máxima de solo 24°.",
    "preparar": "Chamarra gruesa, sobre todo temprano y en la noche; cuidar a niños y adultos mayores."
   }
  ]
