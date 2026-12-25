@@ -1,26 +1,26 @@
 {
-  "text": "El fresco ambiente navideño se siente con fuerza tras el paso del frente frío número 14. Arrancamos este jueves con probabilidad de alguna llovizna o lluvia ligera y 16° por la mañana, por lo que una buena chamarra y un paraguas serán necesarios. Conforme avance la tarde el cielo se abrirá para dejarnos 19° y un ambiente más agradable sin lluvia, mientras que al caer la noche el cielo volverá a nublarse con 16° marcados en el ambiente.",
-  "generated_at": "2026-12-24T19:45:29.065459-06:00",
-  "weather_time": "2026-12-24T19:45",
+  "text": "El ambiente fresco llegó para quedarse tras el paso del frente frío número 14, manteniéndose un día completamente nublado. Por la mañana puede llover, así que carguen bien su paraguas y salgan abrigados con una buena chamarra para soportar los 15° matutinos. Hacia la tarde y noche la condición cambia a sin lluvia esperada, con valores alrededor de los 16° mientras el viento sopla tranquilo de manera constante. Prepárense porque el fin de semana se recuperará la temperatura gradualmente.",
+  "generated_at": "2026-12-25T02:55:58.734915-06:00",
+  "weather_time": "2026-12-25T02:45",
   "huella_datos": [
-    [
-      "2026-12-24",
-      20,
-      16,
-      0,
-      1,
-      2
-    ],
     [
       "2026-12-25",
       16,
       14,
       0,
-      2,
+      1,
       1
     ],
     [
       "2026-12-26",
+      24,
+      12,
+      0,
+      0,
+      2
+    ],
+    [
+      "2026-12-27",
       24,
       12,
       0,
@@ -32,10 +32,10 @@
   "auditoria": {
     "fase": "pasada",
     "viento_fuerte_hoy": false,
-    "rafaga_hoy": 29.5,
+    "rafaga_hoy": 15.8,
     "smn_region_hoy": true,
     "smn_desde": "2026-12-24",
-    "tmax_hoy": 20.3,
+    "tmax_hoy": 16.3,
     "tmax_cambio": null,
     "smn_frente": 14,
     "smn_aviso": "358",
