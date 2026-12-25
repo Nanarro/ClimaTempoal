@@ -1,7 +1,7 @@
 {
-  "text": "Familia de Tempoal, el aire frío que dejó el frente frío número 14 nos trae un ambiente fresco este viernes 25 de diciembre, con temperaturas de 14° por la mañana, 16° por la tarde y 15° al caer la noche. Saquen su chamarra y lleven paraguas, ya que la mañana tendrá momentos donde es probable que llueva y la tarde mantendrá alguna llovizna o lluvia ligera de vez en cuando antes de calmarse.",
-  "generated_at": "2026-12-25T10:30:20.600106-06:00",
-  "weather_time": "2026-12-25T10:30",
+  "text": "¡Familia tempoalense, abrícense bien con una buena chamarra y carguen el paraguas porque hoy viernes 25 de diciembre estamos sintiendo de lleno el aire fresco que dejó el frente frío número 14 que pasó ayer! El ambiente se mantiene fresco con 14° por la mañana y es probable que llueva, por la tarde continuaremos con 15° y algunas lloviznas de vez en cuando, mientras que por la noche el termómetro marcará 15° quedando sin lluvia esperada.",
+  "generated_at": "2026-12-25T15:34:22.853189-06:00",
+  "weather_time": "2026-12-25T15:30",
   "huella_datos": [
     [
       "2026-12-25",
@@ -14,7 +14,7 @@
     [
       "2026-12-26",
       24,
-      11,
+      12,
       0,
       0,
       1
@@ -32,14 +32,14 @@
   "auditoria": {
     "fase": "pasada",
     "viento_fuerte_hoy": false,
-    "rafaga_hoy": 15.1,
+    "rafaga_hoy": 16.6,
     "smn_region_hoy": true,
-    "smn_desde": "2026-12-24",
-    "tmax_hoy": 15.9,
+    "smn_desde": "2026-12-25",
+    "tmax_hoy": 15.7,
     "tmax_cambio": null,
     "smn_frente": 14,
-    "smn_aviso": "358",
-    "smn_fecha_aviso": "2026-12-24",
+    "smn_aviso": "359",
+    "smn_fecha_aviso": "2026-12-25",
     "smn_veracruz": true,
     "smn_tamaulipas": true,
     "smn_fenomeno_norte": true
