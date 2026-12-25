@@ -1,14 +1,14 @@
 {
- "actualizada": "2026-12-24T20:28:15.834775-06:00",
+ "actualizada": "2026-12-25T04:17:48.162067-06:00",
  "eventos": [
   {
-   "id": "frente_frio:2026-12-24",
-   "tipo": "frente_frio",
-   "fecha": "2026-12-24",
-   "severidad": 3,
-   "titulo": "Frente frío hoy en Tempoal",
-   "detalle": "La temperatura máxima cae de 31° a 20° (mínima 16°), con viento fuerte del norte.",
-   "preparar": "Chamarra gruesa desde temprano y asegurar cosas sueltas."
+   "id": "frio:2026-12-26",
+   "tipo": "frio",
+   "fecha": "2026-12-26",
+   "severidad": 1,
+   "titulo": "Frío fuerte mañana en Tempoal",
+   "detalle": "Mínima de 12° y máxima de solo 24°.",
+   "preparar": "Chamarra gruesa, sobre todo temprano y en la noche; cuidar a niños y adultos mayores."
   }
  ]
 }
