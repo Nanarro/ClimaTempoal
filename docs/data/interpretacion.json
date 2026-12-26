@@ -1,12 +1,12 @@
 {
-  "text": "¡Buenos días, mi gente de Tempoal! El aire frío que dejó el frente frío número 14 sigue dominando, así que abrícense bien con una chamarra por la mañana con sus 15° y por la noche con 18°, mientras que por la tarde disfrutaremos un ambiente templado de 23° con cielo completamente despejado y sin lluvia esperada en todo el día. El viento se mantiene tranquilo y no hay probabilidad de precipitaciones.",
-  "generated_at": "2026-12-26T02:34:07.903991-06:00",
-  "weather_time": "2026-12-26T02:30",
+  "text": "¡Hola, familia de Tempoal! Disfrutaremos de un sábado totalmente despejado gracias al aire frío que dejó el frente frío número 14, así que preparen una chamarra ligera para la mañana con 15° y por la noche con 18°, mientras que por la tarde el ambiente templado alcanzará los 23° sin lluvia esperada. El viento se mantendrá tranquilo todo el día y el sol brillará con confianza alta, ideal para las actividades al aire libre este fin de semana.",
+  "generated_at": "2026-12-26T09:15:50.760578-06:00",
+  "weather_time": "2026-12-26T09:15",
   "huella_datos": [
     [
       "2026-12-26",
       24,
-      12,
+      11,
       0,
       0,
       1
@@ -17,22 +17,22 @@
       12,
       0,
       0,
-      2
+      1
     ],
     [
       "2026-12-28",
       22,
-      9,
+      10,
       0,
       0,
-      2
+      1
     ]
   ],
   "source": "Gemini",
   "auditoria": {
     "fase": "pasada",
     "viento_fuerte_hoy": false,
-    "rafaga_hoy": 21.6,
+    "rafaga_hoy": 21.2,
     "smn_region_hoy": true,
     "smn_desde": "2026-12-25",
     "tmax_hoy": 24.3,
