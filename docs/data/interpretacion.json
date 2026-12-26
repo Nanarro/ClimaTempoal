@@ -1,14 +1,14 @@
 {
-  "text": "¡Familia tempoalense, abrícense bien con una buena chamarra y carguen el paraguas porque hoy viernes 25 de diciembre estamos sintiendo de lleno el aire fresco que dejó el frente frío número 14 que pasó ayer! El ambiente se mantiene fresco con 14° por la mañana y es probable que llueva, por la tarde continuaremos con 15° y algunas lloviznas de vez en cuando, mientras que por la noche el termómetro marcará 15° quedando sin lluvia esperada.",
-  "generated_at": "2026-12-25T15:34:22.853189-06:00",
-  "weather_time": "2026-12-25T15:30",
+  "text": "El aire frío que dejó el frente frío número 14 se siente hoy viernes en Tempoal, manteniéndonos con un ambiente fresco de 14° por la mañana, 15° por la tarde y 15° por la noche, ideal para abrigarse bien con chamarra y no olvidar el paraguas por la lluvia casi segura de la primera mitad del día y la posibilidad de llovizna al caer la noche. El viento se mantiene tranquilo del oeste bajo un cielo cubierto todo el día.",
+  "generated_at": "2026-12-25T19:44:59.731994-06:00",
+  "weather_time": "2026-12-25T19:30",
   "huella_datos": [
     [
       "2026-12-25",
       16,
       14,
       0,
-      1,
+      2,
       1
     ],
     [
@@ -16,13 +16,13 @@
       24,
       12,
       0,
-      0,
+      1,
       1
     ],
     [
       "2026-12-27",
-      24,
-      12,
+      23,
+      11,
       0,
       0,
       2
@@ -32,10 +32,10 @@
   "auditoria": {
     "fase": "pasada",
     "viento_fuerte_hoy": false,
-    "rafaga_hoy": 16.6,
+    "rafaga_hoy": 16.9,
     "smn_region_hoy": true,
     "smn_desde": "2026-12-25",
-    "tmax_hoy": 15.7,
+    "tmax_hoy": 15.5,
     "tmax_cambio": null,
     "smn_frente": 14,
     "smn_aviso": "359",
