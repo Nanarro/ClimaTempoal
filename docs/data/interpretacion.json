@@ -1,7 +1,7 @@
 {
-  "text": "Disfrutaremos de un sábado totalmente despejado en Tempoal, gracias al aire fresco que dejó el frente frío número 14. Amanecemos con unos frescos 15°, ideales para salir bien abrigados con chamarra, mientras que por la tarde el ambiente alcanzará unos agradables 23°, refrescando nuevamente hacia la noche con 18°. El viento se mantendrá tranquilo todo el día y no lloverá en ningún momento, así que las actividades al aire libre se podrán realizar sin contratiempos.",
-  "generated_at": "2026-12-26T17:37:22.817784-06:00",
-  "weather_time": "2026-12-26T17:30",
+  "text": "¡Buenos días, mi gente de Tempoal! Hoy sábado disfrutaremos de un ambiente despejado y sin lluvia en todo el día, gracias al aire fresco que dejó el frente frío número 14. Por la mañana sentirán un fresco agradable de 15° con viento tranquilo, así que salgan abrigados con una chamarra ligera. Conforme avance la tarde el ambiente se templará templado alcanzando los 24°, ideal para las actividades al aire libre, mientras que hacia la noche refrescará nuevamente bajando a los 18°.",
+  "generated_at": "2026-12-26T20:52:27.021270-06:00",
+  "weather_time": "2026-12-26T20:45",
   "huella_datos": [
     [
       "2026-12-26",
@@ -32,10 +32,10 @@
   "auditoria": {
     "fase": "pasada",
     "viento_fuerte_hoy": false,
-    "rafaga_hoy": 21.2,
+    "rafaga_hoy": 20.5,
     "smn_region_hoy": true,
     "smn_desde": "2026-12-26",
-    "tmax_hoy": 24.4,
+    "tmax_hoy": 24.5,
     "tmax_cambio": null,
     "smn_frente": 14,
     "smn_aviso": "360",
