@@ -1,11 +1,11 @@
 {
-  "text": "¡Buenos días, mi gente de Tempoal! Disfrutaremos de un domingo totalmente despejado, sintiendo todavía el aire fresco que dejó el frente frío número 14, así que abríguense bien con chamarra por la mañana y noche. Por la mañana esperamos 17°, la tarde subirá agradable a 23° y la noche refrescará hasta los 15°, sin ninguna gota de lluvia todo el día y con viento tranquilo.",
-  "generated_at": "2026-12-27T10:57:42.072105-06:00",
-  "weather_time": "2026-12-27T10:45",
+  "text": "Disfrutaremos de un domingo completamente despejado en Tempoal gracias al aire frío que dejó el frente frío número 15, sintiendo viento tranquilo todo el día. Por la mañana preparen una buena chamarra con los 17°, templando hacia los 22° por la tarde para salir con confianza, y bajando hasta los 15° al caer la noche sin gota de lluvia en ningún momento. El tiempo se mantiene estable y la confianza es alta, con mínimas que rondarán los 13° y máximas de 23° en el transcurso de la jornada.",
+  "generated_at": "2026-12-27T15:25:11.317392-06:00",
+  "weather_time": "2026-12-27T15:15",
   "huella_datos": [
     [
       "2026-12-27",
-      24,
+      23,
       12,
       0,
       0,
@@ -17,12 +17,12 @@
       10,
       0,
       0,
-      1
+      2
     ],
     [
       "2026-12-29",
-      20,
-      13,
+      21,
+      12,
       0,
       0,
       1
@@ -32,14 +32,14 @@
   "auditoria": {
     "fase": "pasada",
     "viento_fuerte_hoy": false,
-    "rafaga_hoy": 29.9,
+    "rafaga_hoy": 32.4,
     "smn_region_hoy": true,
-    "smn_desde": "2026-12-26",
-    "tmax_hoy": 23.5,
+    "smn_desde": "2026-12-27",
+    "tmax_hoy": 23.2,
     "tmax_cambio": null,
-    "smn_frente": 14,
-    "smn_aviso": "360",
-    "smn_fecha_aviso": "2026-12-26",
+    "smn_frente": 15,
+    "smn_aviso": "361",
+    "smn_fecha_aviso": "2026-12-27",
     "smn_veracruz": true,
     "smn_tamaulipas": true,
     "smn_fenomeno_norte": true
