@@ -1,5 +1,5 @@
 {
- "actualizada": "2026-12-27T01:05:09.336451-06:00",
+ "actualizada": "2026-12-27T08:27:25.450770-06:00",
  "eventos": [
   {
    "id": "niebla:2026-12-27",
@@ -11,21 +11,12 @@
    "preparar": "Manejar despacio y con luces encendidas."
   },
   {
-   "id": "frio:2026-12-27",
-   "tipo": "frio",
-   "fecha": "2026-12-27",
-   "severidad": 1,
-   "titulo": "Frío fuerte hoy en Tempoal",
-   "detalle": "Mínima de 12° y máxima de solo 23°.",
-   "preparar": "Chamarra gruesa, sobre todo temprano y en la noche; cuidar a niños y adultos mayores."
-  },
-  {
    "id": "frio:2026-12-28",
    "tipo": "frio",
    "fecha": "2026-12-28",
    "severidad": 1,
    "titulo": "Frío fuerte mañana en Tempoal",
-   "detalle": "Mínima de 9° y máxima de solo 22°.",
+   "detalle": "Mínima de 10° y máxima de solo 22°.",
    "preparar": "Chamarra gruesa, sobre todo temprano y en la noche; cuidar a niños y adultos mayores."
   }
  ]
