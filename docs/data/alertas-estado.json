@@ -6,30 +6,30 @@
   "frio:2026-12-28": 1
  },
  "snapshot": {
-  "2026-12-26": {
-   "tmax": 24.5,
-   "tmin": 11.3,
-   "lluvia_prob": 0,
-   "lluvia_mm": 0.0
-  },
   "2026-12-27": {
-   "tmax": 23.2,
-   "tmin": 12.5,
+   "tmax": 23.4,
+   "tmin": 13.3,
    "lluvia_prob": 0,
    "lluvia_mm": 0.0
   },
   "2026-12-28": {
-   "tmax": 21.7,
-   "tmin": 9.5,
+   "tmax": 21.9,
+   "tmin": 10.0,
    "lluvia_prob": 0,
    "lluvia_mm": 0.0
   },
   "2026-12-29": {
    "tmax": 20.8,
-   "tmin": 12.2,
+   "tmin": 12.7,
+   "lluvia_prob": 0,
+   "lluvia_mm": 0.0
+  },
+  "2026-12-30": {
+   "tmax": 25.2,
+   "tmin": 13.1,
    "lluvia_prob": 0,
    "lluvia_mm": 0.0
   }
  },
- "ultima_revision": "2026-12-27T17:44:51.823509-06:00"
+ "ultima_revision": "2026-12-28T00:05:45.101970-06:00"
 }
