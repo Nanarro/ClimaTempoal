@@ -260,7 +260,7 @@ class TestRespaldoSinEnsemble(unittest.TestCase):
         caption = generar_caption_tarjeta(_datos_det(),
                                           ensemble=_ensemble_ejemplo())
         # Mañana: 60% real del ensemble (no 80% determinista)
-        self.assertIn("60%", caption)
+        self.assertNotIn("%", caption)
         self.assertLessEqual(len(caption), 1024)
 
 

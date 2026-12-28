@@ -110,7 +110,7 @@ class TestFraseLluvia(unittest.TestCase):
     def test_casi_segura_con_fuerte(self):
         f = frase_lluvia(_bloque(prob_max=95, prob_lluvia_fuerte_ens=60))
         self.assertIn("casi segura", f)
-        self.assertIn("95%", f)
+        self.assertNotIn("%", f)
         self.assertIn("fuerte", f)
 
     def test_casi_segura_pero_ligera(self):
@@ -129,7 +129,7 @@ class TestFraseLluvia(unittest.TestCase):
     def test_llovizna_ocasional(self):
         f = frase_lluvia(_bloque(prob_max=38))
         self.assertIn("llovizna", f)
-        self.assertIn("38%", f)
+        self.assertNotIn("%", f)
 
     def test_sin_lluvia(self):
         self.assertEqual(frase_lluvia(_bloque(prob_max=5)),

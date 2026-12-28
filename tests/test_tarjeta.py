@@ -484,8 +484,8 @@ class TestEtiquetaCoherente(unittest.TestCase):
             codigo=2, prob_max=0, temp_max=27.0, temp_media=25.9,
             viento_max=11.3, nubosidad_media=58, lluvia_7d=5.0)
         ruta = seleccionar_fondo(bloque)
-        self.assertTrue(ruta.endswith('despejado.jpg'), ruta)
-        self.assertEqual(etiqueta_bloque(bloque), "DESPEJADO")
+        self.assertTrue(ruta.endswith('nublado.jpg'), ruta)
+        self.assertEqual(etiqueta_bloque(bloque), "PARCIALMENTE NUBLADO")
 
     def test_manana_2_dic_niebla(self):
         # La mañana de hoy 2 dic: niebla real (código 45).

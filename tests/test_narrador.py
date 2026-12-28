@@ -915,8 +915,9 @@ class TestGenerarCaptionNavidad(unittest.TestCase):
         caption = generar_caption_navidad(
             _distribucion_navidad_ejemplo(), hoy=date(2026, 11, 28))
         self.assertTrue(caption.startswith(self.BASE))
-        self.assertIn("entre 15 y 16 °C (42%)", caption)
-        self.assertIn("Probabilidad de lluvia esa noche: 22%", caption)
+        self.assertIn("entre 15 y 16 °C", caption)
+        self.assertNotIn("%", caption)
+        self.assertIn("lluvia es poco probable", caption)
         self.assertIn("A 27 días la incertidumbre es muy alta.", caption)
 
     def test_sin_lluvia_no_menciona_lluvia(self):
@@ -925,7 +926,8 @@ class TestGenerarCaptionNavidad(unittest.TestCase):
         dist['prob_lluvia'] = None
         caption = generar_caption_navidad(dist, hoy=date(2026, 11, 28))
         self.assertNotIn("Probabilidad de lluvia", caption)
-        self.assertIn("entre 15 y 16 °C (42%)", caption)
+        self.assertIn("entre 15 y 16 °C", caption)
+        self.assertNotIn("%", caption)
 
     def test_en_navidad_no_dice_dias(self):
         from datetime import date
@@ -949,7 +951,8 @@ class TestGenerarCaptionNavidad(unittest.TestCase):
         caption = generar_caption_navidad(
             _distribucion_navidad_ejemplo(), interpretacion=larga,
             hoy=date(2026, 11, 28))
-        self.assertIn("entre 15 y 16 °C (42%)", caption)
+        self.assertIn("entre 15 y 16 °C", caption)
+        self.assertNotIn("%", caption)
         self.assertLessEqual(len(caption), 1000)
 
 
