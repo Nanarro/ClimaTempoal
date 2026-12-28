@@ -210,7 +210,13 @@ def contexto_desde_datos(datos=None, daily=None, corroboracion=None,
             if not h0 <= hora < h1:
                 continue
             bloque = dia.setdefault('bloques', {}).setdefault(
-                nombre, {'temps': [], 'sens': []})
+                nombre, {'temps': [], 'sens': [], 'codigos': [],
+                         'nubes': []})
+            for clave, campo in (('weather_code', 'codigos'),
+                                 ('cloud_cover', 'nubes')):
+                arr = hourly.get(clave) or []
+                if i < len(arr) and _num(arr[i]) is not None:
+                    bloque[campo].append(_num(arr[i]))
             for clave, campo in (('temperature_2m', 'temps'),
                                  ('apparent_temperature', 'sens')):
                 arr = hourly.get(clave) or []
@@ -218,6 +224,12 @@ def contexto_desde_datos(datos=None, daily=None, corroboracion=None,
                     bloque[campo].append(_num(arr[i]))
     for dia in dias.values():
         for bloque in (dia.get('bloques') or {}).values():
+            codigos = bloque.pop('codigos', [])
+            bloque['codigo'] = (max(set(codigos), key=codigos.count)
+                                if codigos else None)
+            nubes = bloque.pop('nubes', [])
+            bloque['nubosidad'] = (sum(nubes) / len(nubes)
+                                   if nubes else None)
             for campo in ('temps', 'sens'):
                 valores = bloque.pop(campo)
                 bloque['media' if campo == 'temps'
@@ -489,6 +501,39 @@ def verificar_texto(texto, ctx, publico=True, max_lineas=5,
         motivos.append("dice «probabilidad de lluvia», lenguaje "
                        "técnico; di en palabras si lloverá o no")
 
+    # Contradicciones internas (avisos 26 y 27 dic 2026: el
+    # párrafo IA decía chaqueta ligera/viento fuerte contra el
+    # evento determinista chamarra gruesa y viento tranquilo;
+    # cada parte pasaba sola, el conjunto no). Ropa gruesa y
+    # ligera solo conviven con contraste de hora explícito
+    # (temprano gruesa, conforme avance/tarde ligera).
+    ropa_gruesa = re.search(
+        r"(chamarra|chaqueta|abrigo|sueter) (gruesa|grueso|buena|"
+        r"bueno|abrigadora)|abrigarse bien|bien abrigad", norm)
+    ropa_ligera = re.search(
+        r"(chamarra|chaqueta|abrigo|sueter) (ligera|ligero|"
+        r"delgada|delgado)", norm)
+    contraste_hora = re.search(
+        r"conforme avance|al mediodia|por la tarde|en la tarde|"
+        r"mas tarde|cuando suba|cuando caliente", norm)
+    if ropa_gruesa and ropa_ligera and not contraste_hora:
+        motivos.append(
+            "se contradice en la ropa: pide chamarra gruesa y "
+            "también chaqueta ligera sin aclarar la hora; deja una "
+            "sola recomendación según el frío de los datos")
+    viento_fuerte_txt = re.search(
+        r"viento (muy )?(fuerte|soplara fuerte|sera fuerte)|"
+        r"viento soplara (muy )?fuerte|norte (muy )?fuerte|"
+        r"rafagas (muy )?fuertes|norteazo", norm)
+    viento_calma_txt = re.search(
+        r"viento (muy )?(tranquilo|calmo|leve|ligero)|sin viento|"
+        r"viento en calma", norm)
+    if viento_fuerte_txt and viento_calma_txt:
+        motivos.append(
+            "se contradice en el viento: dice viento fuerte y "
+            "también viento tranquilo en el mismo texto; deja lo "
+            "que digan los datos locales de Tempoal")
+
     corroboracion = ctx.get('corroboracion') or {}
     smn_ok = bool(ctx.get('corroboracion'))
     numero_smn = corroboracion.get('frente_numero')
@@ -683,26 +728,29 @@ def verificar_texto(texto, ctx, publico=True, max_lineas=5,
                     "traen viento fuerte del norte en ese periodo; "
                     "avísalo en palabras y qué asegurar")
         if re.search(r"viento muy fuerte|norte muy fuerte|"
-                     r"rafagas muy fuertes", oracion):
+                     r"rafagas muy fuertes|viento soplara muy "
+                     r"fuerte", oracion):
+            # Sin exención por fase ni por norte regional del SMN:
+            # el norte de la costa no es viento fuerte en Tempoal
+            # (avisos 26/27 dic: viento tranquilo local y el texto
+            # anunció viento fuerte amparado en el SMN regional).
             if dias and not any(_norte_fuerte(d, 45) for d in dias) \
-                    and fase not in ("futura", "en_curso") \
                     and not _evento_en(ctx, rels, ("norte",
-                                                   "viento_fuerte")) \
-                    and not fenomenos_smn.get('norte'):
+                                                   "viento_fuerte")):
                 motivos.append(
                     "anuncia viento muy fuerte pero los datos no "
                     "traen viento de esa fuerza en ese periodo")
         elif re.search(r"viento fuerte|norte fuerte|"
-                       r"viento fuerte del norte", oracion):
+                       r"viento soplara fuerte|viento sera fuerte|"
+                       r"rafagas fuertes|norteazo", oracion):
             if dias and not any(_norte_fuerte(d) for d in dias) \
-                    and fase not in ("futura", "en_curso") \
                     and not _evento_en(ctx, rels, ("norte",
                                                    "viento_fuerte",
                                                    "frente_frio")) \
-                    and not fenomenos_smn.get('norte') \
                     and not any((m.get('rafagas') or 0) >= 35
                                 for m in dias_smn) \
-                    and "norte" not in fuente:
+                    and "viento fuerte" not in fuente \
+                    and "norte fuerte" not in fuente:
                 motivos.append(
                     "anuncia viento fuerte del norte pero los datos "
                     "no lo respaldan en ese periodo")
@@ -794,6 +842,68 @@ def verificar_texto(texto, ctx, publico=True, max_lineas=5,
                                 "no está en los datos del periodo "
                                 "que menciona; usa solo los grados "
                                 "de los datos")
+
+        # Cielo despejado/nublado contra código y nubosidad
+        # (28 dic 2026: «cielo completamente despejado» con
+        # código 3 nublado; la compuerta no miraba el cielo).
+        # Con bloque nombrado manda el bloque; si no, el día.
+        dice_despejado = re.search(
+            r"despejado|cielo limpio|cielo claro|soleado|"
+            r"sin nubes|dia soleado", oracion) and not re.search(
+            r"parcialmente|medio nublado|ratos de sol|"
+            r"intervalos", oracion)
+        dice_nublado = re.search(
+            r"(totalmente|completamente|muy) nublado|"
+            r"cielo nublado|dia nublado|amanecera nublado|"
+            r"estara nublado|seguira nublado", oracion) \
+            and not re.search(r"parcialmente|medio nublado",
+                              oracion)
+        if dice_despejado or dice_nublado:
+            bloque_cielo = None
+            for nombre_b, patron_b in (
+                    ('manana', r"por la manana|esta manana|"
+                     r"en la manana"),
+                    ('tarde', r"por la tarde|esta tarde|"
+                     r"en la tarde|\btarde\b"),
+                    ('noche', r"por la noche|esta noche|"
+                     r"en la noche|\bnoche\b")):
+                if re.search(patron_b, oracion):
+                    bloque_cielo = ((ctx['dias'].get(0) or {})
+                                    .get('bloques') or {}).get(
+                                        nombre_b)
+                    break
+            if bloque_cielo and (bloque_cielo.get('codigo')
+                                 is not None
+                                 or bloque_cielo.get('nubosidad')
+                                 is not None):
+                codigo_c = bloque_cielo.get('codigo')
+                nub_c = bloque_cielo.get('nubosidad')
+                if dice_despejado and (codigo_c == 3
+                                       or (nub_c or 0) >= 60):
+                    motivos.append(
+                        "dice despejado/soleado en un bloque que "
+                        "los datos marcan nublado; di nublado o "
+                        "nublado con ratos de sol según los datos")
+                if dice_nublado and codigo_c in (0, 1) \
+                        and (nub_c is None or nub_c <= 20):
+                    motivos.append(
+                        "dice nublado en un bloque que los datos "
+                        "marcan despejado; corrige el cielo")
+            elif dias:
+                codigos_c = [d.get('codigo') for d in dias
+                             if d.get('codigo') is not None]
+                if dice_despejado and codigos_c and all(
+                        c == 3 for c in codigos_c):
+                    motivos.append(
+                        "dice cielo despejado/soleado pero los "
+                        "datos del periodo marcan nublado "
+                        "(código de cielo cubierto); di nublado "
+                        "o nublado con ratos de sol")
+                if dice_nublado and codigos_c and all(
+                        c in (0, 1) for c in codigos_c):
+                    motivos.append(
+                        "dice nublado pero los datos del periodo "
+                        "marcan despejado; corrige el cielo")
 
         # Extremos y fenómenos especiales solo con respaldo.
         if re.search(r"\bhelada|helara|bajo cero", oracion):

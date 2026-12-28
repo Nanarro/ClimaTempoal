@@ -119,15 +119,15 @@ def frase_lluvia(bloque):
     mm = bloque.get('lluvia_mm') or 0
 
     if prob >= 90:
-        frase = f"lluvia casi segura ({prob}%)"
+        frase = "lluvia casi segura"
     elif prob >= 70:
-        frase = f"lluvia muy probable ({prob}%)"
+        frase = "lluvia muy probable"
     elif prob >= 50:
-        frase = f"probable que llueva ({prob}%)"
+        frase = "probable que llueva"
     elif prob >= 30:
-        return f"alguna llovizna o lluvia ligera de vez en cuando ({prob}%)"
+        return "alguna llovizna o lluvia ligera de vez en cuando"
     elif prob >= 15:
-        return f"puede caer alguna llovizna ({prob}%)"
+        return "puede caer alguna llovizna"
     else:
         return "sin lluvia esperada"
 

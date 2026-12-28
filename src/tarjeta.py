@@ -37,6 +37,7 @@ NOCHE_MAPA = {
     "chubascos": "noche_chubascos",
     "niebla": "noche_niebla",
     "nublado": "noche_nublado",
+    "parcialmente_nublado": "noche_nublado",
     "despejado": "noche_despejado",
     "soleado": "noche_despejado",
     "calor": "noche_despejado",
@@ -277,6 +278,8 @@ def seleccionar_fondo(bloque):
     condicion = _condicion_dia(bloque)
     if bloque.get('nombre') == 'NOCHE':
         condicion = NOCHE_MAPA.get(condicion, condicion)
+    if condicion == "parcialmente_nublado":
+        condicion = "nublado"
     ruta = os.path.join(DIR_FONDOS, f"{condicion}.jpg")
     return ruta if os.path.exists(ruta) else None
 
