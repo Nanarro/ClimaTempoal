@@ -535,3 +535,69 @@ class TestWeb23Dic(unittest.TestCase):
             eventos, datos_vig, SMN_23DIC)
         self.assertEqual(salida[0]["titulo"],
                          "Frente frío hoy en Tempoal")
+
+
+class TestCieloYContradicciones28Dic(unittest.TestCase):
+    """28 dic 2026: despejado con código 3; 26/27: contradicciones."""
+
+    def _ctx_nublado_calmo(self):
+        datos = datos_22dic()
+        datos['daily']['weather_code'] = [3, 3, 3, 3]
+        datos['hourly']['weather_code'] = [3] * len(
+            datos['hourly']['time'])
+        datos['hourly']['cloud_cover'] = [90] * len(
+            datos['hourly']['time'])
+        datos['daily']['wind_gusts_10m_max'] = [20.0] * 4
+        datos['hourly']['wind_gusts_10m'] = [20.0] * len(
+            datos['hourly']['time'])
+        return contexto(datos=datos)
+
+    def test_despejado_con_codigo_nublado_se_rechaza(self):
+        malo = ("Hoy el ambiente templado nos regalará unos "
+                "agradables 22° por la tarde bajo un cielo "
+                "completamente despejado y un viento tranquilo.")
+        motivos = verificar_texto(malo, self._ctx_nublado_calmo())
+        self.assertTrue(any('nublado' in m for m in motivos),
+                        motivos)
+
+    def test_nublado_correcto_pasa(self):
+        bueno = ("Hoy estará nublado, con viento tranquilo y "
+                 "sin lluvia en Tempoal; viene en camino el "
+                 "frente frío número 14.")
+        self.assertEqual(
+            verificar_texto(bueno, self._ctx_nublado_calmo()), [])
+
+    def test_contradiccion_ropa_se_rechaza(self):
+        malo = ("Frío fuerte mañana en Tempoal. Chamarra gruesa, "
+                "sobre todo temprano. Vístanse con chaqueta "
+                "ligera para salir.")
+        motivos = verificar_texto(malo, self._ctx_nublado_calmo())
+        self.assertTrue(any('ropa' in m for m in motivos), motivos)
+
+    def test_ropa_con_contraste_de_hora_pasa(self):
+        bueno = ("Temprano chamarra gruesa y conforme avance el "
+                 "día, por la tarde, chaqueta ligera; viene en "
+                 "camino el frente frío número 14.")
+        motivos = verificar_texto(bueno, self._ctx_nublado_calmo())
+        self.assertFalse(any('ropa' in m for m in motivos), motivos)
+
+    def test_viento_fuerte_sin_respaldo_local_se_rechaza(self):
+        # Aunque el SMN confirme norte regional, en Tempoal el
+        # viento local es tranquilo: no se anuncia viento fuerte.
+        malo = "El viento soplará fuerte mañana en Tempoal."
+        motivos = verificar_texto(malo, self._ctx_nublado_calmo())
+        self.assertTrue(any('viento fuerte' in m for m in motivos),
+                        motivos)
+
+    def test_contradiccion_viento_se_rechaza(self):
+        malo = ("Viento fuerte del norte hoy, con viento "
+                "tranquilo en Tempoal.")
+        motivos = verificar_texto(malo, self._ctx_nublado_calmo())
+        self.assertTrue(any('contradice' in m for m in motivos),
+                        motivos)
+
+    def test_porcentaje_en_bloque_se_rechaza(self):
+        malo = ("Por la mañana: alguna llovizna de vez en "
+                "cuando (30%).")
+        motivos = verificar_texto(malo, self._ctx_nublado_calmo())
+        self.assertTrue(motivos)

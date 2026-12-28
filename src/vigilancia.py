@@ -1120,7 +1120,26 @@ def formatear_aviso(eventos, ahora=None, diagnostico=None, nombre_ia=None,
         lineas.append(diagnostico.strip())
         lineas.append("")
     lineas.append(texto_corroboracion(corroboracion, eventos))
-    return "\n".join(lineas).strip()
+    texto = "\n".join(lineas).strip()
+    # Compuerta del texto COMPLETO armado (eventos deterministas
+    # + párrafo IA): cada parte pasaba sola y el conjunto se
+    # contradecía (chamarra gruesa vs chaqueta ligera, viento
+    # fuerte vs tranquilo; avisos 26/27 dic 2026). Si el párrafo
+    # IA es el que contradice, se retira y sale solo el aviso
+    # determinista verificado.
+    if contexto is not None and diagnostico:
+        from .verificacion import verificar_texto
+        limpio = re.sub(r"</?b>", "", texto)
+        motivos = verificar_texto(limpio, contexto, max_lineas=30,
+                                  max_caracteres=2000)
+        if motivos:
+            logger.warning(
+                "Aviso armado no pasó la compuerta (%s); se retira "
+                "el párrafo de IA", "; ".join(motivos))
+            sin_ia = [l for l in lineas
+                      if l != diagnostico.strip()]
+            texto = "\n".join(sin_ia).strip()
+    return texto
 
 
 def _base(base_dir=None):

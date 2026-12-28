@@ -703,8 +703,14 @@ def condicion_bloque(resumen):
         return 'calor'
     if vmax is not None and vmax >= 30:
         return 'viento'
-    if nub is not None and nub >= 75:
+    # Código WMO manda sobre el descarte: 3 es nublado y 2
+    # parcialmente nublado. Sin esto, un día código 3 con
+    # nubosidad media <75 caía en 'despejado' (28 dic 2026:
+    # tarjeta y caption dijeron despejado con código 3).
+    if codigo == 3 or (nub is not None and nub >= 75):
         return 'nublado'
+    if codigo == 2 or (nub is not None and nub >= 50):
+        return 'parcialmente_nublado'
     if prob >= 30:
         return 'chubascos'
     if tmedia is not None and tmedia >= 28 and (nub or 100) <= 40:
@@ -720,6 +726,7 @@ def condicion_bloque(resumen):
 ETIQUETA_POR_CONDICION = {
     "tormenta": "TORMENTA",
     "nublado": "NUBLADO",
+    "parcialmente_nublado": "PARCIALMENTE NUBLADO",
     "despejado": "DESPEJADO",
     "soleado": "DESPEJADO",
     "chubascos": "POSIBLES LLUVIAS",
@@ -930,11 +937,12 @@ def generar_caption_navidad(distribucion, interpretacion=None, hoy=None):
         if mas_probable:
             etiqueta, pct = mas_probable
             caption += (f" Lo más probable: "
-                        f"{frase_rango_minima(etiqueta)} ({pct}%).")
+                        f"{frase_rango_minima(etiqueta)}.")
         prob_lluvia = dist.get('prob_lluvia')
         if prob_lluvia is not None:
-            caption += (f" Probabilidad de lluvia esa noche: "
-                        f"{prob_lluvia}%.")
+            caption += (" Esa noche puede llover."
+                        if prob_lluvia >= 30 else
+                        " Esa noche la lluvia es poco probable.")
         fecha_25 = dist.get('fecha')
         if fecha_25 is not None:
             hoy = hoy or obtener_hora_mexico().date()
@@ -1029,12 +1037,7 @@ def generar_caption_panorama(datos_panorama, hoy=None, eventos_rio=None):
         if con_lluvia:
             d = max(con_lluvia, key=lambda x: x['prob_lluvia'])
             caption += (f" El día más lluvioso:"
-                        f"{_dia_txt(d.get('fecha'))}, con "
-                        f"{round(d['prob_lluvia'])}% de probabilidad.")
-        n_gfs = sum(1 for d in dias if d.get('fuente') == 'gfs')
-        if n_gfs:
-            caption += (f" Los últimos {n_gfs} días son del ensemble "
-                        "GFS.")
+                        f"{_dia_txt(d.get('fecha'))}.")
         if len(caption) <= 1000:
             return caption
         # Recortar por frases completas (nunca a media palabra).

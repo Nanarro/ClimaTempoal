@@ -218,6 +218,7 @@ const NIGHT_PHOTO_MAP = {
   chubascos: 'noche_chubascos',
   niebla: 'noche_niebla',
   nublado: 'noche_nublado',
+  parcialmente_nublado: 'noche_nublado',
   despejado: 'noche_despejado',
   soleado: 'noche_despejado',
   calor: 'noche_despejado',
@@ -331,7 +332,8 @@ function conditionFromSummary(summary) {
       isFiniteNumber(summary.tempMax) && summary.tempMax >= 32) return 'sequia';
   if (isFiniteNumber(summary.tempMax) && summary.tempMax >= 35) return 'calor';
   if (isFiniteNumber(summary.windMax) && summary.windMax >= 30) return 'viento';
-  if (isFiniteNumber(summary.cloud) && summary.cloud >= 75) return 'nublado';
+  if (code === 3 || (isFiniteNumber(summary.cloud) && summary.cloud >= 75)) return 'nublado';
+  if (code === 2 || (isFiniteNumber(summary.cloud) && summary.cloud >= 50)) return 'parcialmente_nublado';
   if (probability >= 30) return 'chubascos';
   if (isFiniteNumber(summary.tempMean) && summary.tempMean >= 28 &&
       (summary.cloud ?? 100) <= 40) return 'soleado';
@@ -354,6 +356,7 @@ function labelFromSummary(summary) {
   return {
     tormenta: 'TORMENTA',
     nublado: 'NUBLADO',
+    parcialmente_nublado: 'PARCIALMENTE NUBLADO',
     despejado: 'DESPEJADO',
     soleado: 'DESPEJADO',
     chubascos: 'POSIBLES LLUVIAS',
@@ -367,6 +370,7 @@ function labelFromSummary(summary) {
 
 function photoForSummary(summary, isNight = false) {
   let condition = conditionFromSummary(summary);
+  if (condition === 'parcialmente_nublado') condition = 'nublado';
   if (isNight) condition = NIGHT_PHOTO_MAP[condition] || condition;
   return `assets/fondos/${condition}.jpg`;
 }

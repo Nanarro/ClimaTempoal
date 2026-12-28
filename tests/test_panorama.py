@@ -464,8 +464,8 @@ class TestCaptionPanorama(unittest.TestCase):
         self.assertIn("LA SEMANA EN TEMPOAL", caption)
         self.assertIn("29 °C", caption)   # máxima más alta (día 4)
         self.assertIn("18 °C", caption)   # mínima más baja (día 1)
-        self.assertIn("80%", caption)     # día más lluvioso (día 5)
-        self.assertIn("ensemble GFS", caption)
+        self.assertNotIn("%", caption)  # sin porcentajes al público
+        self.assertNotIn("ensemble", caption)
         self.assertLessEqual(len(caption), 1000)
 
     def test_caption_7_dias_sin_gfs(self):
