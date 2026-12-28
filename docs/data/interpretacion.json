@@ -1,28 +1,28 @@
 {
-  "text": "Buenos días, familia tempoalense. Hoy disfrutaremos de un ambiente fresco debido al aire frío que dejó el frente frío número 15, así que abríguense bien con su chamarra por la mañana con 14°. Conforme avance el día el cielo estará despejado, alcanzando una agradable temperatura de 22° por la tarde, mientras que por la noche descenderá a 17° con viento tranquilo. No llueve en toda la jornada, y las condiciones se mantendrán muy estables para los próximos días con ambiente fresco por las mañanas.",
-  "generated_at": "2026-12-28T03:42:12.862300-06:00",
-  "weather_time": "2026-12-28T03:30",
+  "text": "¡Buenos días, mi gente de Tempoal! Hoy disfrutaremos de un ambiente muy agradable y completamente despejado gracias al aire frío que dejó el frente frío número 15, sin rastro de precipitaciones. Arrancamos la mañana frescos con 13°, ideales para salir bien abrigados con una buena chamarra. Conforme avance el día la tarde se tornará templada alcanzando los 21°, mientras que al caer la noche el termómetro descenderá hasta los 16°, por lo que les recomendamos tener lista la ropa de abrigo para cuidar la salud de todos.",
+  "generated_at": "2026-12-28T14:46:29.293964-06:00",
+  "weather_time": "2026-12-28T14:45",
   "huella_datos": [
     [
       "2026-12-28",
       22,
-      10,
+      9,
       0,
       0,
       1
     ],
     [
       "2026-12-29",
-      21,
-      13,
+      22,
+      12,
       0,
       0,
       1
     ],
     [
       "2026-12-30",
-      24,
-      13,
+      25,
+      12,
       0,
       0,
       1
@@ -32,14 +32,14 @@
   "auditoria": {
     "fase": "pasada",
     "viento_fuerte_hoy": false,
-    "rafaga_hoy": 22.3,
+    "rafaga_hoy": 21.6,
     "smn_region_hoy": true,
-    "smn_desde": "2026-12-27",
-    "tmax_hoy": 22.2,
+    "smn_desde": "2026-12-28",
+    "tmax_hoy": 21.9,
     "tmax_cambio": null,
     "smn_frente": 15,
-    "smn_aviso": "361",
-    "smn_fecha_aviso": "2026-12-27",
+    "smn_aviso": "362",
+    "smn_fecha_aviso": "2026-12-28",
     "smn_veracruz": true,
     "smn_tamaulipas": true,
     "smn_fenomeno_norte": true
