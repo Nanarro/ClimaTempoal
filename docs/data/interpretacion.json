@@ -1,12 +1,12 @@
 {
-  "text": "Buenos días, Tempoal. Hoy disfrutaremos de un ambiente fresco por la mañana con 15° y viento tranquilo, ideal para salir abrigados con una buena chamarra. Conforme avance el día el cielo estará nublado y la temperatura subirá agradablemente hasta los 21°, manteniéndose sin lluvia en todo momento. Por la noche el ambiente refrescará nuevamente hacia los 18°, mientras respiramos la estabilidad que dejó el aire frío del frente frío número 15.",
-  "generated_at": "2026-12-29T06:22:56.884041-06:00",
-  "weather_time": "2026-12-29T06:15",
+  "text": "Des\npierta Tempoal con una mañana fresca de 14°, ideal para salir bien abrigados con su chamarra. Hacia la tarde el ambiente templado nos regalará unos agradables 21° bajo un cielo parcialmente nublado, sin ninguna gota de lluvia esperada. Al caer la noche el termómetro bajará a los 18° con viento tranquilo, cerrando una jornada estable y sin sorpresas en el clima.",
+  "generated_at": "2026-12-29T14:27:12.235798-06:00",
+  "weather_time": "2026-12-29T14:15",
   "huella_datos": [
     [
       "2026-12-29",
-      22,
-      12,
+      21,
+      11,
       0,
       0,
       1
@@ -17,7 +17,7 @@
       13,
       0,
       0,
-      1
+      2
     ],
     [
       "2026-12-31",
@@ -32,14 +32,14 @@
   "auditoria": {
     "fase": "pasada",
     "viento_fuerte_hoy": false,
-    "rafaga_hoy": 16.9,
-    "smn_region_hoy": true,
-    "smn_desde": "2026-12-28",
-    "tmax_hoy": 21.6,
+    "rafaga_hoy": 16.2,
+    "smn_region_hoy": false,
+    "smn_desde": "2026-12-29",
+    "tmax_hoy": 21.1,
     "tmax_cambio": null,
-    "smn_frente": 15,
-    "smn_aviso": "362",
-    "smn_fecha_aviso": "2026-12-28",
+    "smn_frente": null,
+    "smn_aviso": "363",
+    "smn_fecha_aviso": "2026-12-29",
     "smn_veracruz": true,
     "smn_tamaulipas": true,
     "smn_fenomeno_norte": true
