@@ -1,7 +1,7 @@
 {
-  "text": "¡Buenos días, mi gente de Tempoal! Hoy disfrutaremos de un ambiente muy agradable y completamente despejado gracias al aire frío que dejó el frente frío número 15, sin rastro de precipitaciones. Arrancamos la mañana frescos con 13°, ideales para salir bien abrigados con una buena chamarra. Conforme avance el día la tarde se tornará templada alcanzando los 21°, mientras que al caer la noche el termómetro descenderá hasta los 16°, por lo que les recomendamos tener lista la ropa de abrigo para cuidar la salud de todos.",
-  "generated_at": "2026-12-28T14:46:29.293964-06:00",
-  "weather_time": "2026-12-28T14:45",
+  "text": "Hoy se siente el aire frío que dejó el frente frío número 15: ambiente fresco, ideal chamarra temprano y en la noche.",
+  "generated_at": "2026-12-28T21:38:59.440819-06:00",
+  "weather_time": "2026-12-28T21:30",
   "huella_datos": [
     [
       "2026-12-28",
@@ -21,8 +21,8 @@
     ],
     [
       "2026-12-30",
-      25,
-      12,
+      24,
+      13,
       0,
       0,
       1
@@ -32,10 +32,10 @@
   "auditoria": {
     "fase": "pasada",
     "viento_fuerte_hoy": false,
-    "rafaga_hoy": 21.6,
+    "rafaga_hoy": 22.0,
     "smn_region_hoy": true,
     "smn_desde": "2026-12-28",
-    "tmax_hoy": 21.9,
+    "tmax_hoy": 22.0,
     "tmax_cambio": null,
     "smn_frente": 15,
     "smn_aviso": "362",
