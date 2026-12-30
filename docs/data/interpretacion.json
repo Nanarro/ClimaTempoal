@@ -1,7 +1,7 @@
 {
-  "text": "Des\npierta Tempoal con una mañana fresca de 14°, ideal para salir bien abrigados con su chamarra. Hacia la tarde el ambiente templado nos regalará unos agradables 21° bajo un cielo parcialmente nublado, sin ninguna gota de lluvia esperada. Al caer la noche el termómetro bajará a los 18° con viento tranquilo, cerrando una jornada estable y sin sorpresas en el clima.",
-  "generated_at": "2026-12-29T14:27:12.235798-06:00",
-  "weather_time": "2026-12-29T14:15",
+  "text": "¡Buenos días, mi gente de Tempoal! Hoy martes disfrutaremos de un ambiente fresco por la mañana con 14°, ideal para salir abrigados con su chamarra, mientras que por la tarde el termómetro subirá templado hasta los 21° con ratos nublados y ratos de sol. Por la noche refrescará nuevamente sintiendo 18°, y lo mejor de todo es que no llueve en todo el día, así que guarden el paraguas. El viento se mantendrá tranquilo y no habrá sorpresas, permitiéndonos realizar nuestras actividades cotidianas con total tranquilidad bajo un clima muy agradable.",
+  "generated_at": "2026-12-29T19:34:44.039715-06:00",
+  "weather_time": "2026-12-29T19:30",
   "huella_datos": [
     [
       "2026-12-29",
@@ -13,15 +13,15 @@
     ],
     [
       "2026-12-30",
-      26,
-      13,
+      24,
+      12,
       0,
       0,
-      2
+      1
     ],
     [
       "2026-12-31",
-      26,
+      25,
       15,
       0,
       0,
@@ -35,7 +35,7 @@
     "rafaga_hoy": 16.2,
     "smn_region_hoy": false,
     "smn_desde": "2026-12-29",
-    "tmax_hoy": 21.1,
+    "tmax_hoy": 21.3,
     "tmax_cambio": null,
     "smn_frente": null,
     "smn_aviso": "363",
