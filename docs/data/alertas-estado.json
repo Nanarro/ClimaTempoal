@@ -1,16 +1,9 @@
 {
  "avisados": {
-  "frio:2026-12-28": 1,
   "frio:2026-12-29": 1,
   "niebla:2026-12-31": 1
  },
  "snapshot": {
-  "2026-12-29": {
-   "tmax": 21.3,
-   "tmin": 11.0,
-   "lluvia_prob": 0,
-   "lluvia_mm": 0.0
-  },
   "2026-12-30": {
    "tmax": 24.5,
    "tmin": 12.3,
@@ -24,11 +17,17 @@
    "lluvia_mm": 0.0
   },
   "2027-01-01": {
-   "tmax": 25.5,
-   "tmin": 16.8,
+   "tmax": 26.1,
+   "tmin": 16.9,
    "lluvia_prob": 4,
-   "lluvia_mm": 0.3
+   "lluvia_mm": 0.2
+  },
+  "2027-01-02": {
+   "tmax": 26.3,
+   "tmin": 17.6,
+   "lluvia_prob": 2,
+   "lluvia_mm": 0.0
   }
  },
- "ultima_revision": "2026-12-30T21:12:42.497015-06:00"
+ "ultima_revision": "2026-12-31T01:54:34.385995-06:00"
 }
