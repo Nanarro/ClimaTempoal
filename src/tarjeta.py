@@ -44,6 +44,8 @@ NOCHE_MAPA = {
     "calor_extremo": "noche_despejado",
     "viento": "noche_nublado",
     "sequia": "noche_despejado",
+    "lluvia": "noche_chubascos",
+    "llovizna": "noche_chubascos",
 }
 
 # Festividades con contador: (nombre, (mes, día), (mes, día desde el que

@@ -260,7 +260,7 @@ def generar_grafica_navidad(distribucion, ruta_salida, n_miembros=None):
         if prob_lluvia is not None:
             draw.text(
                 (28, 118),
-                "Probabilidad de lluvia · Noche 24→25 dic: "
+                "Probabilidad de lluvia el 25 de diciembre: "
                 f"{prob_lluvia}%",
                 font=fuente_sub, fill=COLOR_TEXTO_SUAVE)
 

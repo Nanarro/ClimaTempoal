@@ -55,10 +55,10 @@ def analizar_riesgos_climaticos(daily):
                 # 🌨️ FRENTE FRÍO / NORTE
                 if caida_temp >= 4 and es_norte and vientos[i+1] >= 35:
                     intensidad = "MODERADO"
-                    if vientos[i+1] >= 50:
-                        intensidad = "INTENSO"
-                    elif vientos[i+1] >= 65:
+                    if vientos[i+1] >= 65:
                         intensidad = "MUY INTENSO"
+                    elif vientos[i+1] >= 50:
+                        intensidad = "INTENSO"
                     
                     mensajes_alerta.append(
                         f"🌨️ <b>{fecha_txt}: FRENTE FRÍO / NORTE {intensidad}</b>\n"
