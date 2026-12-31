@@ -43,14 +43,35 @@ _PATRON_AVISO_NUM = re.compile(r"aviso\s*(?:numero|num\.?)?\s*(\d{2,4})\b")
 _PATRON_FRENTE_PASADO = re.compile(
     r"dejo el frente|aire (frio|fresco) que dejo|"
     r"frente[^.]{0,40}ya paso|ya paso[^.]{0,40}frente|"
-    r"paso por tempoal|nos dejo el frente|entro (ayer|antier)")
+    r"paso por tempoal|nos dejo el frente|entro (ayer|antier)|"
+    # Sinónimos de pasado (auditoría 28 dic 2026): tras el paso,
+    # quedó atrás, después del frente, el frente se fue.
+    r"tras el paso|despues del paso|paso del frente|"
+    r"frente[^.]{0,40}quedo atras|quedo atras[^.]{0,40}frente|"
+    r"frente[^.]{0,30}ya se fue|despues del frente|"
+    r"frente que paso|frente que ya paso")
 _PATRON_FRENTE_FUTURO = re.compile(
     r"viene en camino|en camino el frente|viene el frente|"
     r"frente[^.]{0,40}(viene|llegara|se acerca|esta por llegar)|"
-    r"llegara el frente|se acerca el frente")
+    r"llegara el frente|se acerca el frente|"
+    # Sinónimos de futuro (auditoría 28 dic 2026): viene un
+    # frente, se aproxima, está por entrar, entrará mañana.
+    r"viene (un|otro) frente|se aproxima[^.]{0,30}frente|"
+    r"frente[^.]{0,40}(se aproxima|esta por entrar|"
+    r"esta por llegar|a punto de entrar|entrara|llegara)|"
+    r"(esta por entrar|a punto de entrar)[^.]{0,30}frente|"
+    r"(entrara|llegara) (el|un|otro) frente|"
+    r"se espera[^.]{0,40}(llegada de )?(un |el )?frente|"
+    r"proximo frente|frente en camino")
 _PATRON_FRENTE_HOY = re.compile(
     r"frente[^.]{0,40}(entra|llega|esta entrando) hoy|"
-    r"(entra|llega) hoy[^.]{0,40}frente|hoy entra el frente")
+    r"(entra|llega) hoy[^.]{0,40}frente|hoy entra el frente|"
+    # «hoy está entrando el frente» y presente progresivo sin
+    # «hoy»: afirmar que está entrando es fase en_curso.
+    r"hoy (esta entrando|esta llegando|entra|llega)"
+    r"[^.]{0,30}frente|"
+    r"frente[^.]{0,40}(esta entrando|esta llegando)|"
+    r"(esta entrando|esta llegando)[^.]{0,30}frente")
 # «Frente frío mañana» / «el cambio empieza mañana»: afirma que la
 # entrada es mañana. No confundir con «mañana más frío/máxima de
 # 20°» (el frío fuerte de mañana tras entrar hoy, correcto) ni con
@@ -82,16 +103,99 @@ def normalizar(texto):
     return sin_acentos(str(texto or "").lower())
 
 
+def _afirma(patron, normalizado):
+    """Match de fase que no esté negado («no viene ningún frente»)."""
+    for m in patron.finditer(normalizado):
+        antes = normalizado[max(0, m.start() - 14):m.start()]
+        if re.search(r"\bno\s+(\w+\s+)?$", antes) \
+                or antes.rstrip().endswith("sin"):
+            continue
+        return True
+    return False
+
+
+def aviso_smn_leido(corroboracion):
+    """True solo si el PDF del aviso SMN se leyó de verdad.
+
+    PDF caído/no encontrado con municipal OK devuelve dict con
+    aviso_leido=False: eso NO es «el aviso no confirma frente» y
+    no se afirma corroboración del aviso (auditoría 28 dic 2026).
+    Dicts viejos sin el campo: se infiere de número/fenómenos.
+    """
+    corr = corroboracion or {}
+    if "aviso_leido" in corr:
+        return bool(corr.get("aviso_leido"))
+    return bool(corr.get("frente_numero")
+                or corr.get("numero_aviso")
+                or corr.get("fenomenos"))
+
+
+_INGLES = {
+    "the", "and", "will", "with", "today", "tomorrow", "weather",
+    "rain", "cold", "warm", "morning", "afternoon", "night",
+    "degrees", "expect", "expected", "sunny", "cloudy", "wind",
+    "clear", "light", "strong", "chance", "forecast",
+}
+_ESPANOL = {
+    "el", "la", "los", "las", "de", "en", "hoy", "manana", "con",
+    "se", "que", "por", "para", "una", "un", "y", "a", "del",
+}
+
+
+def motivos_basura(texto, exigir_largo=True):
+    """Basura de IA que nunca sale: HTML, markdown, preámbulos de
+    asistente, emoji solo, demasiado corto, inglés evidente."""
+    motivos = []
+    crudo = str(texto or "")
+    norm = normalizar(crudo)
+    if re.search(r"</?[a-z][^>]*>|&lt;/?[a-z]", crudo.lower()):
+        motivos.append("trae etiquetas HTML; va texto plano, sin "
+                       "etiquetas")
+    if re.search(r"\*\*|__|```|`[^`]+`|\[[^\]]+\]\([^)]+\)|"
+                 r"(?m:^\s*#{1,6}\s)", crudo):
+        motivos.append("trae formato markdown; va texto plano, sin "
+                       "asteriscos ni títulos")
+    if re.search(
+            r"^[\s¡!]*(claro|por supuesto|desde luego|con gusto|"
+            r"aqui tienes|aqui esta|a continuacion)\b", norm) \
+            or re.search(
+                r"como (modelo de lenguaje|asistente)|"
+                r"espero que [^.]{0,15}ayude|"
+                r"no dudes en preguntar|si necesitas algo mas|"
+                r"segun los datos proporcionados|"
+                r"basandome en los datos", norm):
+        motivos.append("trae preámbulo de asistente; va solo el "
+                       "pronóstico, sin saludos ni «aquí tienes»")
+    palabras = re.findall(r"[a-zñ]+", norm)
+    if not palabras:
+        motivos.append("no trae texto, solo emoji o símbolos")
+    elif exigir_largo and (len(palabras) < 4
+                           or sum(len(p) for p in palabras) < 20):
+        motivos.append("texto demasiado corto para publicar; "
+                       "escribe el pronóstico completo en palabras")
+    ingles = [p for p in palabras if p in _INGLES]
+    espanol = [p for p in palabras if p in _ESPANOL]
+    if len(set(ingles)) >= 3 and len(espanol) <= len(ingles) + 1:
+        motivos.append("está en inglés; el texto va en español "
+                       "para la gente de Tempoal")
+    return motivos
+
+
 def fase_contradice_texto(normalizado, fase_frente,
                           residual_previo=False,
                           exigir_mencion=True):
     """True si el texto afirma una fase de frente contraria a la real."""
     if not fase_frente:
         return False
-    dice_pasado = bool(_PATRON_FRENTE_PASADO.search(normalizado))
-    dice_futuro = bool(_PATRON_FRENTE_FUTURO.search(normalizado))
-    dice_hoy = bool(_PATRON_FRENTE_HOY.search(normalizado))
-    dice_manana = bool(_PATRON_FRENTE_MANANA.search(normalizado))
+    dice_pasado = _afirma(_PATRON_FRENTE_PASADO, normalizado)
+    dice_futuro = _afirma(_PATRON_FRENTE_FUTURO, normalizado)
+    dice_hoy = _afirma(_PATRON_FRENTE_HOY, normalizado)
+    dice_manana = _afirma(_PATRON_FRENTE_MANANA, normalizado)
+    # Sin evidencia local no se afirma ninguna fase: ni que viene,
+    # ni que entra hoy/mañana, ni que ya pasó (28 dic 2026).
+    if fase_frente == "sin_evidencia" and (
+            dice_futuro or dice_hoy or dice_manana):
+        return True
     if (fase_frente in ("futura", "en_curso", "sin_evidencia")
             and dice_pasado and not residual_previo):
         return True
@@ -307,6 +411,7 @@ def _contexto(dias, fecha_hoy, corroboracion, fase_info, eventos,
         if hoy_dia.get('tmax') is not None
         and manana_dia.get('tmax') is not None else 0)
     if (fase in ("futura", "sin_evidencia", None)
+            and aviso_smn_leido(corr)
             and corr.get('frente_numero')
             and (corr.get('menciona_veracruz')
                  or corr.get('menciona_tamaulipas')
@@ -410,10 +515,16 @@ def _alcance_oracion(ctx, oracion):
             and "esta manana" not in oracion \
             and "de la manana" not in oracion:
         pass  # "mañana" suelto ambiguo: no acota solo
-    if re.search(r"\bmanana\s+(empieza|sera|habra|llovera|llega|"
-                 r"viene|se|estara|amanece|miercoles|jueves|viernes|"
+    if re.search(r"\bmanana\s+(empieza|sera|habra|hara|llovera|"
+                 r"llega|viene|se|estara|amanece|amanecera|bajara|"
+                 r"subira|refrescara|miercoles|jueves|viernes|"
                  r"sabado|domingo|lunes|martes)\b", oracion) \
-            or re.search(r"(desde|para|hacia|hasta)\s+manana\b", oracion):
+            or re.search(r"(desde|para|hacia|hasta)\s+manana\b",
+                         oracion) \
+            or re.search(r"\bmanana\b[^.]{0,25}"
+                         r"(por la tarde|por la noche|en la tarde|"
+                         r"en la noche)", oracion) \
+            or re.search(r"(tarde|noche) de manana\b", oracion):
         rels.add(1)
     if re.search(r"\bhoy\b|esta noche|esta tarde", oracion):
         rels.add(0)
@@ -423,7 +534,13 @@ def _alcance_oracion(ctx, oracion):
             dt = datetime.strptime(fecha, "%Y-%m-%d")
         except (ValueError, TypeError):
             continue
-        permitidas[dt.weekday()] = _rel_de_fecha(ctx, fecha)
+        rel_wd = _rel_de_fecha(ctx, fecha)
+        # Día de semana repetido en la ventana: manda el más
+        # cercano a hoy, no el último de la lista.
+        if dt.weekday() not in permitidas or (
+                rel_wd is not None
+                and abs(rel_wd) < abs(permitidas[dt.weekday()] or 99)):
+            permitidas[dt.weekday()] = rel_wd
     for nombre, wd in _DIAS.items():
         if re.search(r"\b" + nombre + r"\b", oracion) and wd in permitidas:
             if permitidas[wd] is not None:
@@ -453,6 +570,65 @@ def _evento_en(ctx, rels, tipos):
                & set(tipos) for r in rels)
 
 
+def _rel_bloque(ctx, clausula, oracion=""):
+    """Día (rel) del bloque mañana/tarde/noche que nombra el texto.
+
+    «Mañana por la tarde» y «la tarde del martes» son el bloque de
+    mañana, no el de hoy (auditoría 28 dic 2026). La cláusula manda;
+    si no nombra día, se mira la oración completa.
+    """
+    for texto in (clausula, oracion):
+        if not texto:
+            continue
+        if texto is oracion and texto is not clausula:
+            # Respaldo de oración solo con «mañana» al inicio o
+            # «tarde/noche de mañana»: «desde mañana jueves, con
+            # máxima de 31° por la tarde» es la tarde de HOY
+            # (web 23 dic), no la del jueves.
+            if re.match(r"\s*manana\b", texto) \
+                    or re.search(r"(tarde|noche) de manana\b",
+                                 texto):
+                return 1
+            continue
+        if re.search(r"pasado manana", texto):
+            return 2
+        if re.search(r"\bantier\b", texto):
+            return -2
+        if re.search(r"\bayer\b", texto):
+            return -1
+        # Día de semana nombrado: el más cercano a hoy.
+        candidatos = []
+        for fecha in ctx.get('fechas_permitidas') or []:
+            try:
+                dt = datetime.strptime(fecha, "%Y-%m-%d")
+            except (ValueError, TypeError):
+                continue
+            nombre = [n for n, wd in _DIAS.items()
+                      if wd == dt.weekday()][0]
+            if re.search(r"\b" + nombre + r"\b", texto):
+                rel = _rel_de_fecha(ctx, fecha)
+                if rel is not None:
+                    candidatos.append(rel)
+        if candidatos:
+            return min(candidatos, key=abs)
+        # «mañana» = día siguiente cuando acompaña a tarde/noche,
+        # a un día de semana o a «por la mañana» («mañana por la
+        # mañana»); «por la mañana» a secas es el bloque de hoy.
+        if re.search(r"\bmanana\b[^.]{0,25}"
+                     r"(por la tarde|por la noche|en la tarde|"
+                     r"en la noche|por la manana)", texto) \
+                or re.search(r"(tarde|noche|manana) de manana\b",
+                             texto) \
+                or re.search(r"\bmanana\s+(lunes|martes|miercoles|"
+                             r"jueves|viernes|sabado|domingo)\b",
+                             texto):
+            return 1
+        if re.search(r"\bhoy\b|esta noche|esta tarde|esta manana",
+                     texto):
+            return 0
+    return 0
+
+
 def verificar_texto(texto, ctx, publico=True, max_lineas=5,
                     max_caracteres=700):
     """
@@ -478,10 +654,27 @@ def verificar_texto(texto, ctx, publico=True, max_lineas=5,
     if "record" in norm or "historic" in norm:
         motivos.append("habla de récord/histórico y eso no está en "
                        "los datos")
+    # Basura de IA en cualquier superficie (28 dic 2026).
+    motivos.extend(motivos_basura(texto))
+    # Nombrar modelos/IA nunca va en texto de la IA, ni siquiera
+    # en el ejecutivo: a la gente no le importa quién lo escribió.
+    if re.search(r"\bgfs\b|\becmwf\b|open[- ]?meteo|"
+                 r"inteligencia artificial|como (una )?ia\b|"
+                 r"\bla ia\b|\bde la ia\b|"
+                 r"\bensemble\b", norm):
+        motivos.append("nombra modelos o inteligencia artificial; "
+                       "descríbelo en palabras, sin decir quién o "
+                       "qué modelo lo calculó")
     if publico and re.search(
             r"km/h|hpa|\bmb\b|\bmm\b|%|presion|sensacion termica|"
             r"https?://|www\.|gemini|groq|lectura de la ia|"
-            r"\bensemble\b", norm):
+            # Tecnicismos en palabras y dominios sin esquema
+            # (auditoría 28 dic 2026).
+            r"kilometros? por hora|milimetros?|por ciento|"
+            r"porcentajes?|hectopascales?|milibares?|"
+            r"indice uv|radiacion ultravioleta|rayos uv|"
+            r"\bmodelos?\b|"
+            r"\b[a-z0-9-]+\.(com|mx|gob|org|net|io)\b", norm):
         motivos.append("mete tecnicismos, porcentajes, enlaces o "
                        "etiqueta de IA; al público va en palabras "
                        "simples, sin números técnicos")
@@ -535,7 +728,10 @@ def verificar_texto(texto, ctx, publico=True, max_lineas=5,
             "que digan los datos locales de Tempoal")
 
     corroboracion = ctx.get('corroboracion') or {}
-    smn_ok = bool(ctx.get('corroboracion'))
+    # PDF no leído (aviso_leido=False) no es aviso sin frente: no
+    # se afirma corroboración ni se rechaza por «el aviso no lo
+    # confirma» (auditoría 28 dic 2026).
+    smn_ok = aviso_smn_leido(corroboracion)
     numero_smn = corroboracion.get('frente_numero')
     region_smn = bool(corroboracion.get('menciona_veracruz')
                       or corroboracion.get('menciona_tamaulipas')
@@ -610,9 +806,15 @@ def verificar_texto(texto, ctx, publico=True, max_lineas=5,
             motivos.append(
                 f"cita el aviso {coincidencia.group(1)} y ese no es "
                 "el aviso vigente del SMN/CONAGUA")
-    if re.search(r"\bsmn\b|conagua", norm) and not smn_ok:
+    if re.search(r"\bsmn\b|conagua", norm) and not corroboracion:
         motivos.append("cita al SMN/CONAGUA pero no hubo "
                        "corroboración oficial en esta corrida")
+    elif not smn_ok and re.search(
+            r"aviso (del|de|vigente|oficial)|frente[^.]{0,30}"
+            r"confirmado por|confirmado por el smn", norm):
+        motivos.append("afirma corroboración del aviso del SMN "
+                       "pero el aviso no se pudo leer en esta "
+                       "corrida; no lo cites")
     respaldo_frente_local = bool(
         fase in ("futura", "en_curso", "pasada")
         or _evento_en(ctx, list(ctx['dias']) or [0], ("frente_frio",))
@@ -658,7 +860,13 @@ def verificar_texto(texto, ctx, publico=True, max_lineas=5,
                      r"no se espera lluvia|no habra lluvia|"
                      r"dia seco|sin precipitaciones|"
                      r"no llovera nada", oracion):
-            if any(_lluvia_importante(d) for d in dias) or \
+            if any(_lluvia_importante(d)
+                   or (d.get('prob') or 0) >= 50
+                   or (d.get('lluvia') or 0) >= 2
+                   or (d.get('codigo') is not None
+                       and (61 <= d['codigo'] <= 67
+                            or 80 <= d['codigo'] <= 99))
+                   for d in dias) or \
                     any((m.get('prec') or 0) >= 5
                         or (m.get('probprec') or 0) >= 70
                         for m in dias_smn) or \
@@ -784,22 +992,10 @@ def verificar_texto(texto, ctx, publico=True, max_lineas=5,
                 bloque_nombre = 'madrugada'
             elif re.search(r"\bmediodia\b", clausula):
                 bloque_nombre = 'mediodia'
-            # Día del bloque: el que nombra la propia cláusula o
-            # hoy (el bloque del texto del día/web es el de hoy
-            # salvo que la cláusula nombre otro día).
-            rel_bloque = 0
-            if bloque_nombre and re.search(
-                    r"pasado manana", clausula):
-                rel_bloque = 2
-            elif bloque_nombre and re.search(
-                    r"\bmanana\s+(jueves|viernes|sabado|domingo|"
-                    r"lunes|martes|miercoles)\b", clausula):
-                rel_bloque = 1
-            elif bloque_nombre and re.search(r"\bayer\b", clausula):
-                rel_bloque = -1
-            elif bloque_nombre and re.search(
-                    r"\bantier\b", clausula):
-                rel_bloque = -2
+            # Día del bloque: «mañana por la tarde», «tarde del
+            # martes», ayer/antier/pasado mañana, o hoy.
+            rel_bloque = (_rel_bloque(ctx, clausula, oracion)
+                          if bloque_nombre else 0)
             bloque = ((ctx['dias'].get(rel_bloque) or {})
                       .get('bloques') or {}).get(bloque_nombre) \
                 if bloque_nombre else None
@@ -868,9 +1064,10 @@ def verificar_texto(texto, ctx, publico=True, max_lineas=5,
                     ('noche', r"por la noche|esta noche|"
                      r"en la noche|\bnoche\b")):
                 if re.search(patron_b, oracion):
-                    bloque_cielo = ((ctx['dias'].get(0) or {})
-                                    .get('bloques') or {}).get(
-                                        nombre_b)
+                    rel_cielo = _rel_bloque(ctx, oracion)
+                    bloque_cielo = (
+                        (ctx['dias'].get(rel_cielo) or {})
+                        .get('bloques') or {}).get(nombre_b)
                     break
             if bloque_cielo and (bloque_cielo.get('codigo')
                                  is not None
@@ -962,6 +1159,79 @@ def verificar_texto(texto, ctx, publico=True, max_lineas=5,
                     and "niebla" not in fuente:
                 motivos.append(
                     "anuncia niebla pero los datos no traen niebla")
+
+        # Negaciones falsas básicas (auditoría 28 dic 2026):
+        # sin niebla/tormenta/frío/calor contra los datos.
+        if re.search(r"sin niebla|no habra niebla|"
+                     r"no amanecera con niebla", oracion):
+            if any(d.get('codigo') in (45, 48) for d in dias) \
+                    or _evento_en(ctx, rels, ("niebla",)):
+                motivos.append(
+                    "dice sin niebla pero los datos traen niebla "
+                    "en ese periodo; avísala y pide cuidado en "
+                    "carretera")
+        if re.search(r"sin tormenta|no habra tormenta|"
+                     r"no se espera tormenta", oracion):
+            if any((d.get('codigo') or 0) >= 95 for d in dias) \
+                    or _evento_en(ctx, rels, ("tormenta",)):
+                motivos.append(
+                    "dice sin tormenta pero los datos traen "
+                    "tormenta en ese periodo; avísala")
+        if re.search(r"no hara frio|sin frio|nada de frio",
+                     oracion):
+            if dias and any((d.get('tmin') or 99) <= 12
+                            or (d.get('tmax') or 99) <= 18
+                            for d in dias):
+                motivos.append(
+                    "dice que no hará frío pero los datos traen "
+                    "frío en ese periodo; avisa la chamarra")
+        if re.search(r"no hara calor|sin calor|nada de calor",
+                     oracion):
+            if dias and any((d.get('tmax') or 0) >= 35
+                            for d in dias):
+                motivos.append(
+                    "dice que no hará calor pero los datos traen "
+                    "calor fuerte en ese periodo")
+
+        # Ropa extrema contra la temperatura del alcance: chamarra
+        # gruesa con mínimas cálidas, manga corta con máximas
+        # frías (auditoría 28 dic 2026; avisos 26/27 dic).
+        if dias:
+            tmins = [d['tmin'] for d in dias
+                     if d.get('tmin') is not None]
+            tmaxs = [d['tmax'] for d in dias
+                     if d.get('tmax') is not None]
+            if tmins and min(tmins) >= 19 and re.search(
+                    r"(chamarra|chaqueta|abrigo|sueter) "
+                    r"(gruesa|grueso|buena|bueno|abrigadora)|"
+                    r"abrigarse bien|bien abrigad|"
+                    r"gorro y guantes|bufanda", oracion):
+                motivos.append(
+                    "pide chamarra gruesa/abrigo pero ni la "
+                    "mínima del periodo baja a frío; la ropa va "
+                    "según la temperatura de los datos")
+            if tmaxs and max(tmaxs) <= 19 and re.search(
+                    r"manga corta|shorts|bermuda|"
+                    r"(chamarra|chaqueta) (ligera|ligero)|"
+                    r"sin chamarra|ropa ligera", oracion):
+                motivos.append(
+                    "pide manga corta/ropa ligera pero ni la "
+                    "máxima del periodo sube a templado; la ropa "
+                    "va según la temperatura de los datos")
+
+        # UV/sol que quema sin respaldo (auditoría 28 dic 2026).
+        if re.search(r"uv (extremo|muy alto)|"
+                     r"sol quemara|quema mucho la piel|"
+                     r"quemara la piel|protector solar obligatorio|"
+                     r"radiacion (extrema|muy alta)", oracion):
+            uvs = [d['uv'] for d in dias if d.get('uv') is not None]
+            umbral = 10 if "extremo" in oracion \
+                or "extrema" in oracion else 6
+            if uvs and max(uvs) < umbral:
+                motivos.append(
+                    "anuncia sol/UV extremo que quema pero el "
+                    "índice de los datos no llega a eso en ese "
+                    "periodo")
 
     # Omisión SMN: fenómeno confirmado en la región con respaldo
     # local importante y el texto ni lo menciona.

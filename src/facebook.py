@@ -16,11 +16,12 @@ import html
 import json
 import os
 import re
+import time
 from pathlib import Path
 
 import requests
 
-from .utils import logger
+from .utils import logger, redactar_secretos
 
 GRAPH_BASE = "https://graph.facebook.com/v21.0"
 TIMEOUT = 30
@@ -41,35 +42,84 @@ def texto_plano(texto):
     return re.sub(r"\n{3,}", "\n\n", plano).strip()
 
 
+def _es_transitorio(response):
+    """True si la API rechazó sin publicar y vale reintentar:
+    429/5xx o error marcado is_transient por la propia Graph API.
+    Un timeout de lectura NO es transitorio seguro: la publicación
+    pudo crearse y reintentar la duplicaría."""
+    if response.status_code in (429, 500, 502, 503, 504):
+        return True
+    try:
+        error = response.json().get("error", {})
+    except Exception:
+        return False
+    return bool(isinstance(error, dict) and error.get("is_transient"))
+
+
 def _post(ruta, data=None, files=None):
-    """POST a la Graph API; devuelve el JSON o None si falló."""
+    """POST a la Graph API; devuelve el JSON o None si falló.
+
+    Reintenta solo fallos que seguro no publicaron (429/5xx/
+    is_transient y timeout de conexión, antes de enviar). Ante un
+    200 con cuerpo ilegible devuelve {"_publicado_sin_id": True}:
+    la publicación se creó aunque no sepamos su id, y quien llama
+    debe registrarla para no republicarla en la siguiente corrida.
+    """
     page_id = os.environ["FB_PAGE_ID"].strip()
     token = os.environ["FB_PAGE_TOKEN"].strip()
     url = f"{GRAPH_BASE}/{page_id}/{ruta}"
     payload = dict(data or {})
     payload["access_token"] = token
-    try:
-        response = requests.post(url, data=payload, files=files,
-                                 timeout=TIMEOUT)
-    except requests.RequestException as e:
-        logger.warning(f"⚠️  Facebook: error de conexión ({e})")
-        return None
-    if response.status_code != 200:
+    for intento in range(1, 4):
+        # En un reintento el archivo ya se leyó: rebobinar o la
+        # foto saldría vacía.
+        for archivo in (files or {}).values():
+            try:
+                archivo.seek(0)
+            except Exception:
+                pass
+        try:
+            response = requests.post(url, data=payload, files=files,
+                                     timeout=TIMEOUT)
+        except requests.ConnectTimeout:
+            logger.warning("⚠️  Facebook: timeout de conexión "
+                           f"(intento {intento}/3)")
+            if intento < 3:
+                time.sleep(2 * intento)
+                continue
+            return None
+        except requests.RequestException as e:
+            # Incluye timeout de lectura: pudo haberse publicado,
+            # no se reintenta para no duplicar el post.
+            logger.warning("⚠️  Facebook: error de conexión "
+                           f"({redactar_secretos(e, token)})")
+            return None
+        if response.status_code == 200:
+            try:
+                return response.json()
+            except ValueError:
+                logger.warning("⚠️  Facebook: publicado pero la "
+                               "respuesta fue ilegible (sin id)")
+                return {"_publicado_sin_id": True}
         # Nunca registrar el token; solo código y mensaje de la API.
         detalle = ""
         try:
             detalle = response.json().get("error", {}).get("message", "")
         except ValueError:
             detalle = response.text[:200]
+        detalle = redactar_secretos(detalle, token)
+        if _es_transitorio(response) and intento < 3:
+            logger.warning(
+                f"⚠️  Facebook: la API respondió "
+                f"{response.status_code} {detalle}, reintentando "
+                f"({intento}/3)".strip())
+            time.sleep(2 * intento)
+            continue
         logger.warning(
             f"⚠️  Facebook: la API respondió {response.status_code} "
             f"{detalle}".strip())
         return None
-    try:
-        return response.json()
-    except ValueError:
-        logger.warning("⚠️  Facebook: respuesta ilegible de la API")
-        return None
+    return None
 
 
 def publicar_foto(ruta_imagen, caption=None):
@@ -95,6 +145,9 @@ def publicar_foto(ruta_imagen, caption=None):
         # El id permite enlazar la publicación desde la página
         # para compartir; sigue siendo verdadero para quien llama.
         return resultado.get("post_id") or resultado.get("id")
+    if resultado and resultado.get("_publicado_sin_id"):
+        logger.info("✅ Publicado en Facebook (sin id en la respuesta)")
+        return True
     return False
 
 
@@ -110,6 +163,9 @@ def publicar_texto(mensaje):
     if resultado and resultado.get("id"):
         logger.info("✅ Publicado en Facebook")
         return resultado["id"]
+    if resultado and resultado.get("_publicado_sin_id"):
+        logger.info("✅ Publicado en Facebook (sin id en la respuesta)")
+        return True
     return False
 
 
@@ -141,18 +197,39 @@ def _huella(texto):
 
 
 def _leer_estado(base_dir=None):
+    """Estado guardado: {} si aún no existe, None si está corrupto.
+
+    Corrupto (JSON ilegible o no-dict, p. ej. por un conflicto de
+    merge o una escritura cortada) NO equivale a "nada publicado":
+    tratarlo como vacío republicaba la tarjeta/aviso ya publicados
+    y al registrar se borraba todo el historial (auditoría 28 dic).
+    Quien llama debe fallar cerrado: no publicar y no sobrescribir
+    el archivo, para repararlo desde el historial de git.
+    """
     ruta = _ruta_estado(base_dir)
+    if not ruta.exists():
+        return {}
     try:
         estado = json.loads(ruta.read_text(encoding="utf-8"))
-    except (ValueError, OSError):
-        return {}
-    return estado if isinstance(estado, dict) else {}
+    except (ValueError, OSError) as e:
+        logger.error(f"❌ Facebook: estado corrupto en {ruta} ({e}); "
+                     "no se publica ni se sobrescribe hasta repararlo")
+        return None
+    if not isinstance(estado, dict):
+        logger.error(f"❌ Facebook: estado corrupto en {ruta} "
+                     "(no es un objeto JSON); no se publica ni se "
+                     "sobrescribe hasta repararlo")
+        return None
+    return estado
 
 
 def ya_publicado(clave, texto, base_dir=None):
     """True si `clave` ya se publicó con este mismo texto
     (ignorando la línea del enlace para compartir)."""
-    guardado = _leer_estado(base_dir).get(clave)
+    estado = _leer_estado(base_dir)
+    if estado is None:
+        return True  # corrupto: fallar cerrado, no republicar
+    guardado = estado.get(clave)
     if isinstance(guardado, dict):
         guardado = guardado.get("huella")
     return bool(guardado) and guardado == _huella(texto)
@@ -169,7 +246,10 @@ def ya_publicada_tarjeta(fecha, base_dir=None):
     publicar con éxito, así que si la clave existe, ya salió:
     nunca se duplica, traiga o no post_id el estado viejo.
     """
-    guardado = _leer_estado(base_dir).get(f"tarjeta:{fecha}")
+    estado = _leer_estado(base_dir)
+    if estado is None:
+        return True  # corrupto: fallar cerrado, no republicar
+    guardado = estado.get(f"tarjeta:{fecha}")
     if isinstance(guardado, dict):
         return bool(guardado.get("huella") or guardado.get("post_id"))
     return bool(guardado)
@@ -178,22 +258,29 @@ def ya_publicada_tarjeta(fecha, base_dir=None):
 def post_id_publicado(clave, base_dir=None):
     """Id guardado de una publicación ya hecha (para enlazarla
     desde compartir/ aunque esta corrida sea un duplicado)."""
-    guardado = _leer_estado(base_dir).get(clave)
+    estado = _leer_estado(base_dir)
+    if estado is None:
+        return None
+    guardado = estado.get(clave)
     return guardado.get("post_id") if isinstance(guardado, dict) else None
 
 
 def registrar_publicado(clave, texto, base_dir=None, post_id=None):
     ruta = _ruta_estado(base_dir)
-    estado = {}
-    if ruta.exists():
-        try:
-            estado = json.loads(ruta.read_text(encoding="utf-8"))
-        except (ValueError, OSError):
-            estado = {}
-    estado[clave] = {"huella": _huella(texto), "post_id": post_id}
+    estado = _leer_estado(base_dir)
+    if estado is None:
+        # No borrar el historial corrupto: se repara desde git.
+        raise OSError(f"estado de Facebook corrupto: {ruta}")
+    estado[clave] = {"huella": _huella(texto),
+                     "post_id": post_id if isinstance(post_id, str)
+                     else None}
     ruta.parent.mkdir(parents=True, exist_ok=True)
-    ruta.write_text(json.dumps(estado, ensure_ascii=False, indent=1),
-                    encoding="utf-8")
+    # Escritura atómica: un corte a mitad de write_text dejaba el
+    # JSON truncado y la siguiente corrida republicaba todo.
+    temporal = ruta.with_name(f".{ruta.name}.{os.getpid()}.tmp")
+    temporal.write_text(json.dumps(estado, ensure_ascii=False, indent=1),
+                        encoding="utf-8")
+    os.replace(temporal, ruta)
 
 
 def publicar_tarjeta_diaria(ruta_tarjeta, caption, fecha, base_dir=None):
@@ -303,7 +390,8 @@ def actualizar_presentacion(temperatura, codigo_clima, base_dir=None):
                   "website": SITIO_WEB, "access_token": token},
             timeout=TIMEOUT)
     except requests.RequestException as e:
-        logger.warning(f"⚠️  Facebook presentación: sin conexión ({e})")
+        logger.warning("⚠️  Facebook presentación: sin conexión "
+                       f"({redactar_secretos(e, token)})")
         return False
     if response.status_code != 200:
         detalle = ""
@@ -313,7 +401,8 @@ def actualizar_presentacion(temperatura, codigo_clima, base_dir=None):
             detalle = response.text[:200]
         logger.warning(
             f"⚠️  Facebook presentación: la API respondió "
-            f"{response.status_code} {detalle}".strip())
+            f"{response.status_code} "
+            f"{redactar_secretos(detalle, token)}".strip())
         return False
     try:
         registrar_publicado("presentacion", larga, base_dir)

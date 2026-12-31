@@ -15,6 +15,15 @@ on:
 permissions:
   contents: write
 
+# Mismo grupo que alertas.yml: ambos publican y escriben
+# docs/data/facebook-estado.json. Sin esto, un doble disparo a las
+# 06:00 (o el reporte y una alerta a la vez) corría en paralelo,
+# ambos veían "no publicado" y duplicaban tarjeta/aviso; y los
+# commits de estado se pisaban entre sí.
+concurrency:
+  group: climatempoal-publicacion
+  cancel-in-progress: false
+
 jobs:
   reporte-clima:
     runs-on: ubuntu-latest
@@ -34,14 +43,12 @@ jobs:
           cache: 'pip'
 
       - name: 📦 Instalar dependencias
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
+        run: pip install -r requirements.txt
 
+      # Sin continue-on-error: si la suite está en rojo no se
+      # publica nada (antes se publicaba igual con tests rotos).
       - name: 🧪 Ejecutar tests
-        run: |
-          python -m unittest discover tests -v
-        continue-on-error: true
+        run: python -m unittest discover tests -v
 
       - name: 🌦️ Ejecutar Monitor de Clima
         env:
@@ -68,8 +75,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add docs/archive docs/compartir docs/data/facebook-estado.json 2>/dev/null || git add docs/archive docs/compartir
           git commit -m "Registrar tarjeta diaria en la web"
-          git pull --rebase origin main
-          git push origin HEAD:main
+          sh scripts/guardar_en_repo.sh
 
       - name: 📊 Resumen de ejecución
         if: always()

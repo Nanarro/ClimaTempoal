@@ -224,7 +224,9 @@ const NIGHT_PHOTO_MAP = {
   calor: 'noche_despejado',
   calor_extremo: 'noche_despejado',
   viento: 'noche_nublado',
-  sequia: 'noche_despejado'
+  sequia: 'noche_despejado',
+  lluvia: 'noche_chubascos',
+  llovizna: 'noche_chubascos'
 };
 
 const TEMPERATURE_STOPS = [
@@ -1381,16 +1383,19 @@ ambientReducedMotion.addEventListener?.('change', () => {
 if (AMBIENT_FORCED_EFFECT) scheduleAmbientInitial(700);
 
 function currentSummary(current) {
+  // Bloque «En palabras simples»: sin tecnicismos (regla dura).
   const rain = isFiniteNumber(current.precipitation) ? current.precipitation : 0;
   const wind = isFiniteNumber(current.wind_speed_10m) ? current.wind_speed_10m : null;
   const parts = [];
-  if (rain > 0) {
-    parts.push(`Se registra precipitación de ${formatNumber(rain, 1)} mm en este momento.`);
-  } else {
-    parts.push('No se registra lluvia en este momento.');
-  }
+  parts.push(rain > 0
+    ? 'Está lloviendo en Tempoal en este momento.'
+    : 'No está lloviendo en este momento.');
   if (wind !== null) {
-    parts.push(`El viento sopla a ${formatNumber(Math.round(wind))} km/h desde el ${cardinalDirection(current.wind_direction_10m)}.`);
+    const fuerza = wind >= 40 ? 'muy fuerte'
+      : wind >= 25 ? 'fuerte'
+      : wind >= 12 ? 'moderado' : 'tranquilo';
+    parts.push(`El viento está ${fuerza}, soplando desde el ${cardinalDirection(current.wind_direction_10m)}` +
+      (wind >= 25 ? '; aseguren cosas sueltas.' : '.'));
   }
   return parts.join(' ');
 }
@@ -1398,9 +1403,12 @@ function currentSummary(current) {
 function validInterpretation() {
   if (!interpretation?.text || !isFiniteNumber(interpretation.generatedAt)) return null;
   const age = Date.now() - interpretation.generatedAt;
-  return age >= -15 * 60 * 1000 && age <= INTERPRETATION_MAX_AGE_MS
-    ? interpretation
-    : null;
+  if (age < -15 * 60 * 1000 || age > INTERPRETATION_MAX_AGE_MS) return null;
+  // Un texto generado hoy con datos de ayer no es de hoy.
+  const weatherDate = typeof interpretation.weatherTime === 'string'
+    ? interpretation.weatherTime.slice(0, 10) : '';
+  if (weatherDate && weatherDate !== tempoalTodayDateString()) return null;
+  return interpretation;
 }
 
 function effectiveSummaryText() {
@@ -1417,7 +1425,7 @@ function updateSummary() {
       minute: '2-digit',
       hourCycle: 'h23'
     }).format(new Date(currentInterpretation.generatedAt));
-    elements.summarySource.textContent = `Actualizado a las ${time} · Protección Civil Tempoal`;
+    elements.summarySource.textContent = `Actualizado a las ${time} · ClimaTempoal, proyecto comunitario no oficial`;
   } else {
     elements.summarySource.textContent = 'Resumen hecho en la página con los datos de Open-Meteo';
   }
@@ -1676,7 +1684,7 @@ function specialDayEvents(daily, index) {
     events.push({ label: 'Tormenta', className: 'event-storm', color: '#b388ff', priority: 100 });
   }
   if (fromNorth && isFiniteNumber(gustMax) && gustMax >= 30 && markedDrop) {
-    events.push({ label: 'Frente frío', className: 'event-cold-front', color: '#4ea8de', priority: 95 });
+    events.push({ label: 'Descenso con norte', className: 'event-cold-front', color: '#4ea8de', priority: 95 });
   } else if (fromNorth && isFiniteNumber(gustMax) && gustMax >= 30) {
     events.push({
       label: gustMax >= 50 ? 'Norte fuerte' : 'Norte',
@@ -1685,8 +1693,9 @@ function specialDayEvents(daily, index) {
       priority: 85
     });
   }
-  if ((isFiniteNumber(rainProbability) && rainProbability >= 80) ||
-      (isFiniteNumber(rainSum) && rainSum >= 10)) {
+  if ((isFiniteNumber(rainSum) && rainSum >= 10) ||
+      (isFiniteNumber(rainProbability) && rainProbability >= 80 &&
+       isFiniteNumber(rainSum) && rainSum >= 5)) {
     events.push({ label: 'Lluvia fuerte', className: 'event-heavy-rain', color: '#eb5757', priority: 80 });
   }
   if (isFiniteNumber(gustMax) && gustMax >= 40 &&
@@ -1921,7 +1930,8 @@ async function refreshWeather() {
   if (isFetchingWeather) return;
 
   const cacheAge = weatherCache ? Date.now() - weatherCache.fetchedAt : Infinity;
-  if (weatherCache && cacheAge < CACHE_TTL_MS && isFreshWeatherData(weatherCache.data)) {
+  const cacheEsFuturo = cacheAge < -5 * 60 * 1000;
+  if (weatherCache && !cacheEsFuturo && cacheAge < CACHE_TTL_MS && isFreshWeatherData(weatherCache.data)) {
     renderWeather(weatherCache.data, weatherCache.ensemble || null);
     setStatus('ok', 'Datos del clima listos.', weatherCache);
     showNotice('');
@@ -2779,6 +2789,7 @@ elements.dialog.addEventListener('click', (event) => {
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') {
     refreshWeather();
+    loadAlert();
     if (Date.now() - lastInterpretationAttemptAt >= CACHE_TTL_MS) {
       loadInterpretation();
     }
@@ -2787,6 +2798,7 @@ document.addEventListener('visibilitychange', () => {
 
 window.addEventListener('online', () => {
   refreshWeather();
+  loadAlert();
   loadInterpretation();
 });
 
@@ -2794,6 +2806,7 @@ window.setInterval(() => {
   if (document.visibilityState !== 'visible') return;
   updateSunArc();
   refreshWeather();
+  loadAlert();
   if (Date.now() - lastInterpretationAttemptAt >= CACHE_TTL_MS) {
     loadInterpretation();
   }
@@ -2841,15 +2854,18 @@ async function loadAlert() {
     const data = await fetchJsonWithTimeout('data/alerta-actual.json', { cache: 'no-cache' });
     const eventos = (data && data.eventos) || [];
     const actualizada = data && data.actualizada ? new Date(data.actualizada) : null;
-    const vigente = actualizada && (Date.now() - actualizada.getTime()) < 6 * 60 * 60 * 1000;
+    const edadAlerta = actualizada ? Date.now() - actualizada.getTime() : Infinity;
+    const vigente = actualizada && edadAlerta >= -15 * 60 * 1000 && edadAlerta < 6 * 60 * 60 * 1000;
     if (!eventos.length || !vigente) { banner.hidden = true; return; }
     const sev = Math.max(...eventos.map((e) => e.severidad || 1));
     const icono = sev >= 3 ? '🆘' : sev === 2 ? '🚨' : '⚠️';
-    const hora = actualizada.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' });
+    const hora = actualizada.toLocaleTimeString('es-MX', { timeZone: TIME_ZONE, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+    const esc = (s) => String(s || '').replace(/[&<>"']/g,
+      (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     banner.innerHTML = '<h2>' + icono + ' Aviso importante para Tempoal</h2>'
       + eventos.map((e) =>
-          '<p><strong>' + e.titulo + '.</strong> ' + e.detalle + '</p>'
-          + '<p class="alerta-preparar">👉 ' + e.preparar + '</p>').join('')
+          '<p><strong>' + esc(e.titulo) + '.</strong> ' + esc(e.detalle) + '</p>'
+          + '<p class="alerta-preparar">👉 ' + esc(e.preparar) + '</p>').join('')
       + '<p class="alerta-hora">Detectado automáticamente a las ' + hora + ' h · Datos de Open-Meteo</p>';
     banner.hidden = false;
   } catch (_) {

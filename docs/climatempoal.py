@@ -57,7 +57,8 @@ ICONOS = {0:("☀","Despejado"),1:("☀","Mayormente despejado"),2:("☁","Parci
 def icono(code): return ICONOS.get(code, ("●","—"))
 DIRS = ["N","NE","E","SE","S","SO","O","NO"]
 def direccion(grados):
-    return DIRS[round((grados or 0)/45) % 8]
+    if grados is None: return "—"
+    return DIRS[round(grados/45) % 8]
 DIAS = ["lun","mar","mié","jue","vie","sáb","dom"]
 
 ANSI = re.compile(r"\033\[[0-9;]*m")
@@ -156,7 +157,8 @@ def vigente(marca, horas=6):
     try:
         t = datetime.fromisoformat(marca.replace("Z", "+00:00"))
         if t.tzinfo is None: t = t.replace(tzinfo=timezone.utc)
-        return (datetime.now(timezone.utc) - t).total_seconds() < horas*3600
+        edad = (datetime.now(timezone.utc) - t).total_seconds()
+        return -900 <= edad < horas*3600
     except ValueError:
         return False
 

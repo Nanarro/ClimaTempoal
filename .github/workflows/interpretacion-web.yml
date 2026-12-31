@@ -36,13 +36,15 @@ jobs:
           cache: 'pip'
 
       - name: 📦 Instalar dependencias
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
+        run: pip install -r requirements.txt
 
       - name: 🤖 Generar interpretación con Gemini
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          # Sin esto el respaldo Groq de la interpretación web
+          # nunca existía en este workflow (el código lo lee del
+          # entorno): si Gemini caía, la web quedaba vieja.
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           PYTHONUNBUFFERED: '1'
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
@@ -52,6 +54,7 @@ jobs:
           fi
 
       - name: 🌐 Publicar interpretación en la web
+        if: always()
         run: |
           if [ -z "$(git status --porcelain -- docs/data/interpretacion.json)" ]; then
             echo "La interpretación no cambió."
@@ -61,5 +64,4 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add docs/data/interpretacion.json
           git commit -m "Actualizar interpretación Gemini de la web"
-          git pull --rebase origin main
-          git push origin HEAD:main
+          sh scripts/guardar_en_repo.sh

@@ -27,10 +27,12 @@ from datetime import datetime, timedelta
 import requests
 
 from .grafica_navidad import frase_rango_minima
-from .utils import logger, DIAS_ESP, obtener_hora_mexico
+from .utils import (logger, DIAS_ESP, obtener_hora_mexico,
+                    redactar_secretos)
 from .verificacion import (
-    contexto_desde_alertas, contexto_desde_datos,
+    aviso_smn_leido, contexto_desde_alertas, contexto_desde_datos,
     fase_contradice_texto as _fase_contradice_texto,
+    motivos_basura,
     normalizar as _normalizar_verificacion,
     prompt_correccion, verificar_texto)
 
@@ -190,6 +192,12 @@ def construir_prompt(daily, ensemble_resumen=None,
                if corroboracion.get('numero_aviso') else "")
             + ". Si lo mencionas, usa ese número exacto y respeta "
             "el día de la caída de la lista.")
+    elif corroboracion and not aviso_smn_leido(corroboracion):
+        lineas.append(
+            "- No se pudo leer el aviso del SMN/CONAGUA en esta "
+            "corrida (solo hay pronóstico municipal): no pongas "
+            "número de frente ni digas que el aviso no confirma "
+            "frente; descríbelo en palabras según los datos.")
     elif corroboracion:
         lineas.append(
             "- Fuente oficial SMN (CONAGUA): el aviso vigente no "
@@ -255,9 +263,20 @@ def validar_narrativa(texto, fechas_ventana, publico=True,
         # Texto para el público: prohibidos los tecnicismos con
         # número (corrección de Genaro 2026-12-15). El viento y la
         # presión se interpretan en palabras, no se listan.
+        if motivos_basura(texto):
+            return False
+        if re.search(r"\bgfs\b|\becmwf\b|open[- ]?meteo|"
+                     r"inteligencia artificial|como (una )?ia\b|"
+                     r"\bensemble\b", normalizado):
+            return False
         if publico and re.search(
                 r"km/h|hpa|\bmb\b|\bmm\b|%|presion|https?://|www\.|"
-                r"rafagas? de \d|viento de \d", normalizado):
+                r"rafagas? de \d|viento de \d|"
+                r"kilometros? por hora|milimetros?|por ciento|"
+                r"porcentajes?|hectopascales?|milibares?|"
+                r"\bmodelos?\b|"
+                r"\b[a-z0-9-]+\.(com|mx|gob|org|net|io)\b",
+                normalizado):
             return False
         if publico and _fase_contradice_texto(
                 normalizado, fase_frente, residual_previo):
@@ -337,10 +356,21 @@ def _resumen_ensemble_crudo(daily, ensemble):
 
 
 def _extraer_texto_gemini(data):
-    """Saca el texto de candidates[0].content.parts[0].text (o None)."""
+    """Saca el texto de candidates[0].content.parts[0].text (o None).
+
+    finishReason distinto de STOP (MAX_TOKENS, SAFETY, etc.) es
+    texto truncado/bloqueado: no se publica a medias (28 dic).
+    """
     try:
+        if (data or {}).get('promptFeedback', {}).get('blockReason'):
+            return None
         candidatos = (data or {}).get('candidates') or []
         if not candidatos:
+            return None
+        razon = candidatos[0].get('finishReason')
+        if razon and razon != 'STOP':
+            logger.warning(f"🤖 Gemini: finishReason {razon}, "
+                           "texto truncado, se descarta")
             return None
         partes = (candidatos[0].get('content') or {}).get('parts') or []
         textos = [p.get('text') for p in partes
@@ -352,10 +382,19 @@ def _extraer_texto_gemini(data):
 
 
 def _extraer_texto_groq(data):
-    """Saca el texto de choices[0].message.content (o None)."""
+    """Saca el texto de choices[0].message.content (o None).
+
+    finish_reason length/content_filter es texto truncado: no se
+    publica a medias (auditoría 28 dic 2026).
+    """
     try:
         opciones = (data or {}).get('choices') or []
         if not opciones:
+            return None
+        razon = opciones[0].get('finish_reason')
+        if razon and razon != 'stop':
+            logger.warning(f"🤖 Groq: finish_reason {razon}, "
+                           "texto truncado, se descarta")
             return None
         mensaje = (opciones[0].get('message') or {})
         texto = (mensaje.get('content') or "").strip()
@@ -369,52 +408,72 @@ def llamar_groq(prompt, api_key, modelo=MODELO_GROQ, etiqueta="Groq"):
     Una llamada a Groq (best-effort, nunca lanza excepciones).
 
     Devuelve el texto crudo de la respuesta o None. Sin llave no hay
-    llamada de red. Un solo intento, tiempo límite 20 s. La llave
+    llamada de red. Hasta dos intentos ante fallos transitorios, 20 s por
+    intento. La llave
     viaja en el header Authorization: Bearer (el patrón de la API
     compatible con OpenAI) y nunca se registra en el log.
     """
-    try:
-        llave = (api_key or "").strip()
-        if not llave:
-            return None
-        headers = {"Content-Type": "application/json",
-                   "Authorization": "Bearer " + llave}
-        cuerpo = {
-            "model": modelo,
-            "messages": [{"role": "user", "content": prompt}],
-            "temperature": 0.5,
-            "max_tokens": 1024,
-        }
-        logger.info(f"🤖 {etiqueta}: pidiendo a Groq ({modelo})...")
-        respuesta = requests.post(URL_GROQ, headers=headers, json=cuerpo,
-                                  timeout=20)
-        respuesta.raise_for_status()
-        texto = _extraer_texto_groq(respuesta.json())
-        if not texto:
-            logger.warning(f"🤖 {etiqueta}: Groq respondió sin texto")
-            return None
-        return texto.strip()
-    except requests.HTTPError as e:
-        codigo = (e.response.status_code
-                  if e.response is not None else "?")
-        mensaje = ""
+    llave = (api_key or "").strip()
+    if not llave:
+        return None
+    headers = {"Content-Type": "application/json",
+               "Authorization": "Bearer " + llave}
+    cuerpo = {
+        "model": modelo,
+        "messages": [{"role": "user", "content": prompt}],
+        "temperature": 0.5,
+        "max_tokens": 300,
+    }
+    # Generar texto es idempotente (nada se publica aquí): ante un
+    # 429/5xx/timeout se reintenta una vez, igual que Gemini. Sin
+    # esto, Groq caído un instante dejaba el texto sin respaldo.
+    for intento in range(1, 3):
         try:
-            mensaje = (e.response.json()
-                       .get("error", {}).get("message", ""))
-        except Exception:
+            logger.info(f"🤖 {etiqueta}: pidiendo a Groq ({modelo})...")
+            respuesta = requests.post(URL_GROQ, headers=headers,
+                                      json=cuerpo, timeout=20)
+            respuesta.raise_for_status()
+            texto = _extraer_texto_groq(respuesta.json())
+            if not texto:
+                logger.warning(f"🤖 {etiqueta}: Groq respondió sin texto")
+                return None
+            return texto.strip()
+        except requests.HTTPError as e:
+            codigo = (e.response.status_code
+                      if e.response is not None else "?")
             mensaje = ""
-        logger.warning(f"🤖 {etiqueta}: Groq error HTTP {codigo} "
-                       f"({mensaje[:200]}), se omite")
-        return None
-    except requests.Timeout:
-        logger.warning(f"🤖 {etiqueta}: timeout con Groq")
-        return None
-    except requests.RequestException as e:
-        logger.warning(f"🤖 {etiqueta}: error de red con Groq ({e})")
-        return None
-    except Exception as e:
-        logger.warning(f"🤖 {etiqueta}: error inesperado con Groq ({e})")
-        return None
+            try:
+                mensaje = (e.response.json()
+                           .get("error", {}).get("message", ""))
+            except Exception:
+                mensaje = ""
+            mensaje = redactar_secretos(mensaje, llave)[:200]
+            if codigo in (429, 500, 502, 503, 504) and intento < 2:
+                logger.warning(f"🤖 {etiqueta}: Groq error HTTP "
+                               f"{codigo} ({mensaje}), reintentando...")
+                time.sleep(5)
+                continue
+            logger.warning(f"🤖 {etiqueta}: Groq error HTTP {codigo} "
+                           f"({mensaje}), se omite")
+            return None
+        except requests.Timeout:
+            logger.warning(f"🤖 {etiqueta}: timeout con Groq")
+            if intento < 2:
+                time.sleep(2)
+                continue
+            return None
+        except requests.RequestException as e:
+            logger.warning(f"🤖 {etiqueta}: error de red con Groq "
+                           f"({redactar_secretos(e, llave)})")
+            if intento < 2:
+                time.sleep(2)
+                continue
+            return None
+        except Exception as e:
+            logger.warning(f"🤖 {etiqueta}: error inesperado con Groq "
+                           f"({redactar_secretos(e, llave)})")
+            return None
+    return None
 
 
 def llamar_gemini(prompt, api_key, modelo=MODELO_GEMINI,
@@ -430,7 +489,8 @@ def llamar_gemini(prompt, api_key, modelo=MODELO_GEMINI,
     límite es 20 s. La llave viaja como parámetro ?key= en la URL
     (el patrón REST documentado de Google; las llaves nuevas con
     prefijo "AQ." dan 404 si van en el header x-goog-api-key) y
-    nunca se registra en el log: la URL no se registra.
+    nunca se registra en el log: las excepciones que traen
+    la URL se redactan antes de registrarse.
     """
     try:
         llave = (api_key or "").strip()
@@ -441,8 +501,8 @@ def llamar_gemini(prompt, api_key, modelo=MODELO_GEMINI,
             return texto
         llave_groq = (groq_api_key or "").strip()
         if not llave_groq:
-            logger.warning(f"🤖 {etiqueta}: sin llave GROQ_API_KEY, "
-                           "el respaldo se omite")
+            logger.info(f"🤖 {etiqueta}: Gemini sin respuesta y sin "
+                        "respaldo Groq en esta llamada")
             return None
         texto = llamar_groq(prompt, llave_groq, etiqueta=etiqueta)
         if texto:
@@ -450,7 +510,7 @@ def llamar_gemini(prompt, api_key, modelo=MODELO_GEMINI,
             return texto
         return None
     except Exception as e:
-        logger.warning(f"🤖 {etiqueta}: error inesperado ({e})")
+        logger.warning(f"🤖 {etiqueta}: error inesperado ({redactar_secretos(e)})")
         return None
 
 
@@ -499,6 +559,7 @@ def _llamar_modelo(prompt, llave, modelo, etiqueta, intentos):
                            .get("error", {}).get("message", ""))
             except Exception:
                 mensaje = ""
+            mensaje = redactar_secretos(mensaje, llave)
             # 429 y 5xx son transitorios (Google mismo pide
             # reintentarlos): se reintenta una vez tras 10 s.
             # 400/401/403/404 son de configuración: no se reintenta.
@@ -512,9 +573,12 @@ def _llamar_modelo(prompt, llave, modelo, etiqueta, intentos):
                            f"{codigo} ({mensaje[:200]}), se omite")
             return None
         except requests.RequestException as e:
-            logger.warning(f"🤖 {etiqueta}: error de red ({e})")
+            # La excepción trae la URL con ?key=: nunca al log cruda.
+            logger.warning(f"🤖 {etiqueta}: error de red "
+                           f"({redactar_secretos(e, llave)})")
         except Exception as e:
-            logger.warning(f"🤖 {etiqueta}: error inesperado ({e})")
+            logger.warning(f"🤖 {etiqueta}: error inesperado "
+                           f"({redactar_secretos(e, llave)})")
             return None
         if intento < intentos:
             time.sleep(2)
@@ -524,7 +588,11 @@ def _llamar_modelo(prompt, llave, modelo, etiqueta, intentos):
 
 
 
-def _generar_con_compuerta(prompt, llave, llave_groq, etiqueta,
+class _CompuertaFallo(Exception):
+    """La verificación interna falló: descartar IA, no tumbar."""
+
+
+def _generar_con_compuerta_impl(prompt, llave, llave_groq, etiqueta,
                            verificar, modelo=MODELO_GEMINI):
     """
     Genera texto IA con compuerta de verificación y autocorrección.
@@ -542,11 +610,19 @@ def _generar_con_compuerta(prompt, llave, llave_groq, etiqueta,
         try:
             texto = llamar(prompt_actual)
         except Exception as e:
-            logger.warning(f"🤖 {etiqueta}: {nombre} falló ({e})")
+            logger.warning(f"🤖 {etiqueta}: {nombre} falló ({redactar_secretos(e)})")
             return None
         if not texto:
             return None
-        motivos = verificar(texto) or []
+        try:
+            motivos = verificar(texto) or []
+        except Exception as e:
+            # La compuerta falló por dentro: no se publica sin
+            # comprobar, pero tampoco tumba el aviso/reporte; el
+            # llamador pone fallback determinista (28 dic 2026).
+            logger.warning(f"🤖 {etiqueta}: la comprobación falló "
+                           f"({e}); texto IA descartado")
+            raise _CompuertaFallo from e
         if not motivos:
             logger.info(f"✅ {etiqueta}: texto verificado contra "
                         f"datos y SMN ({nombre})")
@@ -594,6 +670,19 @@ def _generar_con_compuerta(prompt, llave, llave_groq, etiqueta,
     return None
 
 
+def _generar_con_compuerta(prompt, llave, llave_groq, etiqueta,
+                           verificar, modelo=MODELO_GEMINI):
+    """Compuerta best-effort total: una excepción interna de la
+    verificación descarta el texto IA (None) y nunca tumba el
+    reporte ni el aviso determinista (auditoría 28 dic 2026)."""
+    try:
+        return _generar_con_compuerta_impl(
+            prompt, llave, llave_groq, etiqueta, verificar,
+            modelo=modelo)
+    except _CompuertaFallo:
+        return None
+
+
 def obtener_narrativa_semanal(daily, ensemble=None, api_key=None,
                               modelo=MODELO_GEMINI, groq_api_key=None,
                               corroboracion=None):
@@ -637,7 +726,7 @@ def obtener_narrativa_semanal(daily, ensemble=None, api_key=None,
             prompt, llave, llave_groq, "Narrador semanal",
             lambda texto: verificar_texto(texto, ctx), modelo=modelo)
     except Exception as e:
-        logger.warning(f"🤖 Narrador: error inesperado ({e})")
+        logger.warning(f"🤖 Narrador: error inesperado ({redactar_secretos(e)})")
         return None
 
 # ---------------------------------------------------------------------------
@@ -886,7 +975,8 @@ def determinar_fase_frente(datos, corroboracion=None):
         smn_ya_en_region = bool(
             not smn_desde or not fecha_hoy or smn_desde <= fecha_hoy)
         smn_region_hoy = bool(
-            corr.get('frente_numero')
+            aviso_smn_leido(corr)
+            and corr.get('frente_numero')
             and (corr.get('menciona_veracruz')
                  or corr.get('menciona_tamaulipas')
                  or corr.get('menciona_region'))
@@ -1319,7 +1409,13 @@ def construir_prompt_dia(datos, ensemble=None, corroboracion=None):
             f"lluvia {m.get('prec')} mm (prob. "
             f"{m.get('probprec')}%), ráfagas {m.get('rafagas')} "
             f"km/h, {m.get('desciel')}.")
-    if corroboracion and not corroboracion.get('frente_numero'):
+    if corroboracion and not aviso_smn_leido(corroboracion):
+        lineas.append(
+            "- No se pudo leer el aviso del SMN/CONAGUA en esta "
+            "corrida (solo hay pronóstico municipal): no pongas "
+            "número de frente, no cites el aviso ni digas que no "
+            "confirma frente; descríbelo en palabras.")
+    elif corroboracion and not corroboracion.get('frente_numero'):
         lineas.append(
             "- Fuente oficial SMN (CONAGUA): el aviso vigente no "
             "confirma un frente frío numerado; no llames frente "
@@ -1443,7 +1539,7 @@ def obtener_narrativa_dia(datos, ensemble=None, api_key=None,
             lambda t: verificar_texto(t, ctx), modelo=modelo)
         return texto if texto else _fallback()
     except Exception as e:
-        logger.warning(f"🤖 Narrativa del día: error inesperado ({e})")
+        logger.warning(f"🤖 Narrativa del día: error inesperado ({redactar_secretos(e)})")
         return _fallback()
 
 
@@ -1557,7 +1653,7 @@ def obtener_interpretacion_navidad(datos_navidad, api_key=None,
             lambda t: _motivos_navidad(t, dist, fechas),
             modelo=modelo)
     except Exception as e:
-        logger.warning(f"🤖 Navidad: error inesperado ({e})")
+        logger.warning(f"🤖 Navidad: error inesperado ({redactar_secretos(e)})")
         return None
 
 
@@ -1606,6 +1702,8 @@ def validar_interpretacion_cumple_ariz(texto, resumen):
     if any(caracter.isdigit() for caracter in texto):
         return False
     if any(simbolo in texto for simbolo in ("%", "≤", "≥", "°")):
+        return False
+    if motivos_basura(texto, exigir_largo=False):
         return False
     normalizado = _sin_acentos(texto.lower())
     palabras_tecnicas = (
@@ -1656,7 +1754,7 @@ def obtener_interpretacion_cumple_ariz(resumen, api_key=None,
             prompt, llave, llave_groq, "Cumple Ariz", verificar,
             modelo=modelo)
     except Exception as e:
-        logger.warning(f"🤖 Cumple Ariz: error inesperado ({e})")
+        logger.warning(f"🤖 Cumple Ariz: error inesperado ({redactar_secretos(e)})")
         return None
 
 
@@ -1742,5 +1840,5 @@ def obtener_explicacion_alertas(alertas, api_key=None, modelo=MODELO_GEMINI,
             lambda t: verificar_texto(t, ctx, publico=False),
             modelo=modelo)
     except Exception as e:
-        logger.warning(f"🤖 Alertas: error inesperado ({e})")
+        logger.warning(f"🤖 Alertas: error inesperado ({redactar_secretos(e)})")
         return None

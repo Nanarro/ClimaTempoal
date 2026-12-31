@@ -50,7 +50,7 @@ from src.panorama_semanal import generar_panorama_semanal
 from src.tarjeta import generar_tarjeta_diaria
 from src.telegram_bot import enviar_mensaje_telegram, enviar_foto_telegram, validar_configuracion_telegram
 from src.vigilancia import detectar_rio, obtener_datos_rio
-from src.utils import logger, obtener_hora_mexico
+from src.utils import logger, obtener_hora_mexico, redactar_secretos
 
 def ejecutar_cumple_ariz():
     """Modo especial ocasional: solo la tarjeta del cumple de Ariz.
@@ -73,7 +73,7 @@ def ejecutar_cumple_ariz():
         interpretacion = obtener_interpretacion_cumple_ariz(
             resumen, groq_api_key=os.environ.get("GROQ_API_KEY"))
     except Exception as e:
-        logger.warning(f"⚠️  Interpretación cumple Ariz no disponible ({e})")
+        logger.warning(f"⚠️  Interpretación cumple Ariz no disponible ({redactar_secretos(e)})")
     base = os.path.dirname(__file__)
     ruta_foto = os.path.join(base, 'assets', 'cumple_ariz.jpg')
     ruta_tarjeta = generar_tarjeta_cumple_ariz(
@@ -127,7 +127,7 @@ def main():
         else:
             logger.warning("⚠️  Sin ensemble, se usará la heurística de confianza")
     except Exception as e:
-        logger.warning(f"⚠️  Ensemble no disponible ({e}), se sigue sin él")
+        logger.warning(f"⚠️  Ensemble no disponible ({redactar_secretos(e)}), se sigue sin él")
 
     # Llave de Groq (respaldo del narrador): si no está, el respaldo
     # se omite sin romper nada; los getters la leen también del
@@ -152,7 +152,7 @@ def main():
             logger.warning("⚠️  SMN no respondió: textos sin número "
                            "de frente")
     except Exception as e:
-        logger.warning(f"⚠️  Sin corroboración SMN ({e})")
+        logger.warning(f"⚠️  Sin corroboración SMN ({redactar_secretos(e)})")
 
     # 2c. Narrativa semanal con Gemini (opcional, best-effort: sin llave
     # GEMINI_API_KEY o si la llamada falla, el reporte sigue sin la
@@ -161,13 +161,13 @@ def main():
     semana_narrativa = None
     try:
         semana_narrativa = obtener_narrativa_semanal(
-            datos['daily'], ensemble=ensemble, groq_api_key=groq_api_key)
+            datos['daily'], ensemble=ensemble, groq_api_key=groq_api_key, corroboracion=corroboracion_smn)
         if semana_narrativa:
             logger.info("✅ Narrativa semanal lista")
         else:
             logger.info("   Sin narrativa semanal, el reporte sigue igual")
     except Exception as e:
-        logger.warning(f"⚠️  Narrativa semanal no disponible ({e})")
+        logger.warning(f"⚠️  Narrativa semanal no disponible ({redactar_secretos(e)})")
         semana_narrativa = None
 
     # 2d. Narrativa del día con Gemini (opcional, best-effort: sin
@@ -186,7 +186,7 @@ def main():
         else:
             logger.info("   Sin narrativa del día, el reporte sigue igual")
     except Exception as e:
-        logger.warning(f"⚠️  Narrativa del día no disponible ({e})")
+        logger.warning(f"⚠️  Narrativa del día no disponible ({redactar_secretos(e)})")
         narrativa_dia = None
 
     # 3. Analizar riesgos
@@ -211,13 +211,14 @@ def main():
                     "(Gemini, opcional)...")
         try:
             explicacion_alertas = obtener_explicacion_alertas(
-                alertas, groq_api_key=groq_api_key)
+                alertas, groq_api_key=groq_api_key,
+                datos=datos, corroboracion=corroboracion_smn)
             if explicacion_alertas:
                 logger.info("✅ Explicación de alertas lista")
             else:
                 logger.info("   Sin explicación, el reporte sigue igual")
         except Exception as e:
-            logger.warning(f"⚠️  Explicación no disponible ({e})")
+            logger.warning(f"⚠️  Explicación no disponible ({redactar_secretos(e)})")
             explicacion_alertas = None
 
     # 3c. Río Tempoal / inundación (best-effort: GloFAS vía
@@ -233,7 +234,7 @@ def main():
             logger.warning(
                 f"🌊 Río/inundación: {eventos_rio[0]['titulo']}")
     except Exception as e:
-        logger.warning(f"⚠️  Sin datos del río ({e}), se sigue igual")
+        logger.warning(f"⚠️  Sin datos del río ({redactar_secretos(e)}), se sigue igual")
         eventos_rio = []
 
     # 4. Generar mensaje
@@ -275,13 +276,14 @@ def main():
             # el caption queda solo con las viñetas, como siempre.
             caption_tarjeta = generar_caption_tarjeta(
                 datos, ensemble=ensemble, narrativa_dia=narrativa_dia,
-                eventos_rio=eventos_rio)
+                eventos_rio=eventos_rio,
+                corroboracion=corroboracion_smn)
             # Sin enlace «Compártelo» en el texto público (decisión
             # de Genaro 2026-12-21: en Facebook parece sospechoso).
         else:
             logger.warning("⚠️  No se pudo generar la tarjeta, se enviará solo texto")
     except Exception as e:
-        logger.warning(f"⚠️  Error generando tarjeta (se enviará solo texto): {e}")
+        logger.warning(f"⚠️  Error generando tarjeta (se enviará solo texto): {redactar_secretos(e)}")
         ruta_tarjeta = None
 
     # 4c. Gráfica de Navidad (opcional, best-effort: solo en temporada
@@ -303,7 +305,7 @@ def main():
             if not ruta_navidad:
                 logger.warning("⚠️  Sin gráfica de Navidad, el reporte sigue igual")
         except Exception as e:
-            logger.warning(f"⚠️  Gráfica de Navidad no disponible ({e})")
+            logger.warning(f"⚠️  Gráfica de Navidad no disponible ({redactar_secretos(e)})")
         # Interpretación de la gráfica con Gemini (opcional,
         # best-effort: solo si la gráfica salió; si falla, el caption
         # queda como siempre y nada se rompe)
@@ -318,7 +320,7 @@ def main():
                 else:
                     logger.info("   Sin interpretación, el caption sigue igual")
             except Exception as e:
-                logger.warning(f"⚠️  Interpretación no disponible ({e})")
+                logger.warning(f"⚠️  Interpretación no disponible ({redactar_secretos(e)})")
                 interpretacion_navidad = None
     else:
         logger.info("   Fuera de temporada, se omite")
@@ -337,7 +339,7 @@ def main():
             if not ruta_panorama:
                 logger.warning("⚠️  Sin panorama semanal, el reporte sigue igual")
         except Exception as e:
-            logger.warning(f"⚠️  Panorama semanal no disponible ({e})")
+            logger.warning(f"⚠️  Panorama semanal no disponible ({redactar_secretos(e)})")
             ruta_panorama = None
     else:
         logger.info("   Hoy no es miércoles, se omite")
@@ -390,7 +392,7 @@ def main():
                 fecha=obtener_hora_mexico().date().isoformat(),
                 base_dir=os.path.dirname(os.path.abspath(__file__)))
         except Exception as e:
-            logger.warning(f"⚠️  Facebook no disponible ({e})")
+            logger.warning(f"⚠️  Facebook no disponible ({redactar_secretos(e)})")
     if ruta_navidad:
         caption_navidad = generar_caption_navidad(
             distribucion_navidad, interpretacion=interpretacion_navidad)
@@ -421,7 +423,14 @@ if __name__ == "__main__":
         logger.warning("\n⚠️  Proceso interrumpido por el usuario")
         sys.exit(130)
     except Exception as e:
-        logger.error(f"\n❌ ERROR FATAL NO MANEJADO: {e}")
+        # El traceback puede traer la URL con el token de Telegram
+        # o la llave de Gemini dentro de una excepción de requests.
+        secretos = [os.environ.get(clave) for clave in (
+            "TELEGRAM_TOKEN", "GEMINI_API_KEY", "GROQ_API_KEY",
+            "FB_PAGE_TOKEN")]
+        logger.error("\n❌ ERROR FATAL NO MANEJADO: "
+                     f"{redactar_secretos(e, *secretos)}")
         import traceback
-        traceback.print_exc()
+        logger.error(redactar_secretos(traceback.format_exc(),
+                                       *secretos))
         sys.exit(1)

@@ -396,10 +396,11 @@ class TestFondos(unittest.TestCase):
             ({'prob_max': 80}, 'noche_chubascos.jpg'),
             ({'codigo': 95}, 'noche_tormenta.jpg'),
             ({'codigo': 45}, 'noche_niebla.jpg'),
-            # Llovizna y lluvia no tienen variante nocturna: de noche
-            # usan su foto de día
-            ({'codigo': 51}, 'llovizna.jpg'),
-            ({'codigo': 61}, 'lluvia.jpg'),
+            # Llovizna y lluvia no tienen foto nocturna propia: de
+            # noche usan la de chubascos nocturnos (auditoría 28 dic:
+            # la web pedía noche_lluvia.jpg, que no existe -> 404)
+            ({'codigo': 51}, 'noche_chubascos.jpg'),
+            ({'codigo': 61}, 'noche_chubascos.jpg'),
             ({'viento_max': 55.0}, 'noche_frente_frio.jpg'),
             ({'temp_max': 36.0}, 'noche_despejado.jpg'),
         ]

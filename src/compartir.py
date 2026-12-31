@@ -65,7 +65,8 @@ def permalink_desde_id(post_id):
     Las fotos devuelven post_id y el feed id, ambos con forma
     "{page_id}_{post_id}". Si solo hay id de foto, se enlaza la foto.
     """
-    if not post_id:
+    if not post_id or not isinstance(post_id, (str, int)):
+        # True = publicado sin id en la respuesta: a la página.
         return PAGINA_FACEBOOK
     texto = str(post_id)
     if "_" in texto:

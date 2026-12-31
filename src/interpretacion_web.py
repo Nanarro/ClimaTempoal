@@ -34,6 +34,7 @@ def huella_datos(datos):
             round(v("precipitation_sum") or 0),
             round((v("precipitation_probability_max") or 0) / 20),
             round((v("wind_gusts_10m_max") or 0) / 15),
+            v("weather_code"),
         ])
     return partes
 
@@ -49,6 +50,10 @@ def _huella_cambio_material(vieja, nueva):
         if abs(a[3] - b[3]) >= 2 or abs(a[4] - b[4]) >= 2:
             return True
         if abs(a[5] - b[5]) >= 1:
+            return True
+        # El cielo también es afirmación del texto: despejado ->
+        # nublado regenera aunque las temperaturas no se muevan.
+        if len(a) > 6 and len(b) > 6 and a[6] != b[6]:
             return True
     return False
 

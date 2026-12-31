@@ -263,11 +263,16 @@ class TestRioPicoYPluvial(unittest.TestCase):
             rio_1 = [e for e in primera if e["tipo"] == "rio_crecido"]
             self.assertEqual(len(rio_1), 1)
             self.assertEqual(rio_1[0]["severidad"], 3)
+            # enviar=False es prueba: no consume el anti-spam (antes
+            # lo marcaba y suprimía el aviso real siguiente). El
+            # anti-spam con envío real se prueba en
+            # test_publicacion.py.
             segunda = revisar_alertas(
                 base_dir=tmp, ahora=self.ahora, enviar=False,
                 datos=self.tranquilo, datos_rio=rio)
             self.assertEqual(
-                [e for e in segunda if e["tipo"] == "rio_crecido"], [])
+                len([e for e in segunda
+                     if e["tipo"] == "rio_crecido"]), 1)
             # El JSON público de la web no lleva el dato técnico.
             import json
             from pathlib import Path

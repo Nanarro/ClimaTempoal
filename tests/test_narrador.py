@@ -538,17 +538,19 @@ class TestLlamarGemini(unittest.TestCase):
             self.assertEqual(mock_post.call_count, 2)
 
     def test_respaldo_groq_tambien_falla_devuelve_none(self):
-        # Principal 503 dos veces y Groq también falla (429): None.
+        # Principal 503 dos veces y Groq también falla (429 en sus
+        # dos intentos, auditoría 28 dic): None.
         with patch('src.narrador.requests.post') as mock_post:
             mock_post.side_effect = [
                 _respuesta_error(503, 'high demand'),
                 _respuesta_error(503, 'high demand'),
+                _respuesta_error(429, 'rate limit'),
                 _respuesta_error(429, 'rate limit')]
             with patch('src.narrador.time.sleep'):
                 self.assertIsNone(
                     llamar_gemini("prompt", "k",
                                   groq_api_key="llave-groq-falsa"))
-            self.assertEqual(mock_post.call_count, 3)
+            self.assertEqual(mock_post.call_count, 4)
 
     def test_sin_llave_groq_no_hay_llamada_a_groq(self):
         # Sin llave Groq, el respaldo se omite: solo los 2 intentos
@@ -577,7 +579,7 @@ class TestLlamarGroq(unittest.TestCase):
             self.assertEqual(llamada[0][0], URL_GROQ)
             self.assertEqual(llamada[1]['json']['model'], MODELO_GROQ)
             self.assertEqual(llamada[1]['json']['temperature'], 0.5)
-            self.assertEqual(llamada[1]['json']['max_tokens'], 1024)
+            self.assertEqual(llamada[1]['json']['max_tokens'], 300)
             self.assertEqual(
                 llamada[1]['json']['messages'],
                 [{"role": "user", "content": "prompt"}])

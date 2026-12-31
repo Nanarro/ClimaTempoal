@@ -516,6 +516,15 @@ def obtener_datos_climaticos(max_reintentos=3, timeout=20):
             if not validar_datos_api(data, campos_requeridos):
                 raise ValueError("Datos incompletos en la respuesta")
             data = _separar_dias_previos(data)
+            fecha_actual = ((data.get('current') or {}).get('time')
+                            or '')[:10]
+            fecha_daily = ((data.get('daily') or {}).get('time')
+                           or [None])[0]
+            if fecha_actual and fecha_daily and \
+                    fecha_actual != fecha_daily:
+                raise ValueError(
+                    f"Fecha inconsistente: current {fecha_actual} "
+                    f"vs daily {fecha_daily}")
             
             logger.info("✅ Datos meteorológicos recibidos correctamente")
             logger.info(f"   📊 Pronóstico para {len(data['daily']['time'])} días")
@@ -540,7 +549,8 @@ def obtener_datos_climaticos(max_reintentos=3, timeout=20):
                 
         except ValueError as e:
             logger.error(f"❌ Error validando datos: {e}")
-            return None
+            if intento < max_reintentos:
+                time.sleep(3)
             
         except Exception as e:
             logger.error(f"❌ Error inesperado: {e}")

@@ -39,32 +39,42 @@ def obtener_icono_clima(codigo):
     return iconos.get(codigo, "🌡️")
 
 def formatear_linea_horaria(hora, temp, sensacion, prob_lluvia, viento, uv):
-    """Formatea una línea del pronóstico horario"""
+    """Formatea una línea del pronóstico horario (nulo-segura: un
+    null de Open-Meteo se muestra como —, nunca tumba el ejecutivo)."""
+    def _n(v):
+        return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+    prob_lluvia, viento, uv, temp = _n(prob_lluvia), _n(viento), _n(uv), _n(temp)
+    prob_cmp = prob_lluvia or 0
+    viento_cmp = viento or 0
+    uv_cmp = uv or 0
     # Determinar icono principal
-    if prob_lluvia > 70:
+    if prob_cmp > 70:
         icono = "⛈️"
-    elif prob_lluvia > 40:
+    elif prob_cmp > 40:
         icono = "🌧️"
-    elif temp < 16:
+    elif temp is not None and temp < 16:
         icono = "🥶"
-    elif temp > 32:
+    elif temp is not None and temp > 32:
         icono = "🥵"
-    elif 18 <= temp <= 25:
+    elif temp is not None and 18 <= temp <= 25:
         icono = "🍃"
     else:
         icono = "☁️"
     
     # Agregar indicadores especiales
     alertas = ""
-    if viento > 40:
+    if viento_cmp > 40:
         alertas += "💨"
-    if uv >= 8:
+    if uv_cmp >= 8:
         alertas += "☀️"
     
+    temp_txt = f"{temp:4.1f}°C" if temp is not None else "   —°C"
+    prob_txt = f"{prob_lluvia:>2}%" if prob_lluvia is not None else " —%"
+    viento_txt = f"{viento:>2.0f}km/h" if viento is not None else " —km/h"
     return (
-        f"<code>{hora}h|{icono} {temp:4.1f}°C"
-        f"|💧{prob_lluvia:>2}%"
-        f"|💨{viento:>2.0f}km/h"
+        f"<code>{hora}h|{icono} {temp_txt}"
+        f"|💧{prob_txt}"
+        f"|💨{viento_txt}"
         f"{' ' + alertas if alertas else ''}</code>\n"
     )
 
@@ -299,19 +309,24 @@ def generar_mensaje_completo(data, alertas, eventos_especiales,
         vientos = hourly.get('wind_gusts_10m') or []
         uv_indices = hourly.get('uv_index', [0] * len(times))
 
-        for i in range(min(24, len(times))):
-            # Mostrar cada 3 horas o eventos importantes
-            if i % 3 == 0 or probs[i] > 60 or vientos[i] > 40 \
-                    or uv_indices[i] > 8:
-                try:
-                    dt = datetime.fromisoformat(times[i])
-                    hora = dt.strftime("%H")
-                    msg += formatear_linea_horaria(
-                        hora, temps[i], sensaciones[i],
-                        probs[i], vientos[i], uv_indices[i]
-                    )
-                except Exception as e:
-                    logger.warning(f"Error formateando hora {i}: {e}")
+        # Registro COMPLETO de las 24 horas de hoy (daily[0]): el
+        # ejecutivo de Protección Civil nunca se recorta a cada 3 h
+        # (auditoría 28 dic: el título decía 24h y salían 8 líneas).
+        hoy_iso = (daily.get('time') or [None])[0]
+        indices_hoy = [i for i, t in enumerate(times)
+                       if str(t)[:10] == hoy_iso] or \
+            list(range(min(24, len(times))))
+        def _en(arr, i):
+            return arr[i] if i < len(arr) else None
+        for i in indices_hoy[:24]:
+            try:
+                dt = datetime.fromisoformat(times[i])
+                msg += formatear_linea_horaria(
+                    dt.strftime("%H"), _en(temps, i),
+                    _en(sensaciones, i), _en(probs, i),
+                    _en(vientos, i), _en(uv_indices, i))
+            except Exception as e:
+                logger.warning(f"Error formateando hora {i}: {e}")
 
         msg += "\n━━━━━━━━━━━━━━━━━━━━\n"
 
@@ -468,8 +483,10 @@ def resumir_bloque(datos, hora_inicio, hora_fin):
             'temp_min': round(mins[0], 1) if mins else None,
             'temp_max': round(maxs[0], 1) if maxs else None,
             'prob_max': probs[0] if probs else 0,
-            'lluvia_mm': round(sum(hourly.get('precipitation') or []) or
-                               (daily.get('precipitation_sum') or [0])[0], 1),
+            # Solo el total diario de hoy: sumar hourly aquí sumaba
+            # los 7 días del pronóstico (auditoría 28 dic).
+            'lluvia_mm': round(
+                (daily.get('precipitation_sum') or [0])[0] or 0, 1),
             'viento_dir': direccion_viento_texto(dirs[0]) if dirs else None,
             'viento_min': None,
             'viento_max': round(vientos[0], 1) if vientos else None,
@@ -614,7 +631,12 @@ def extraer_ensemble_bloque(ensemble, hora_inicio, hora_fin, fecha_hoy):
     con_lluvia = 0
     con_fuerte = 0
     n = 0
-    for kt, kl in zip(claves_temp, claves_lluvia):
+    # Emparejar por sufijo de miembro, no por posición: si falta la
+    # precipitación de un miembro, zip() cruzaba miembros distintos.
+    for kt in claves_temp:
+        kl = 'precipitation' + kt[len('temperature_2m'):]
+        if kl not in hourly:
+            continue
         arr_t = hourly.get(kt) or []
         arr_p = hourly.get(kl) or []
         temps = [arr_t[i] for i in indices
@@ -851,7 +873,7 @@ def generar_conclusiones_bloques(datos, ensemble=None):
         return []
 
 
-def generar_caption_tarjeta(datos, ensemble=None, narrativa_dia=None,
+def _caption_tarjeta_armado(datos, ensemble=None, narrativa_dia=None,
                             eventos_rio=None):
     """
     Caption corto para la foto de la tarjeta (límite de Telegram: 1024
@@ -910,6 +932,76 @@ def generar_caption_tarjeta(datos, ensemble=None, narrativa_dia=None,
         return "📅 <b>PRONÓSTICO DEL DÍA — TEMPOAL</b>"
 
 
+def generar_caption_tarjeta(datos, ensemble=None, narrativa_dia=None,
+                            eventos_rio=None, corroboracion=None,
+                            contexto=None):
+    """Caption diario verificado COMO CONJUNTO (28 dic 2026).
+
+    La narrativa IA ya pasó sola, pero armada con las viñetas
+    mañana/tarde/noche puede contradecirlas (ropa, viento, lluvia).
+    Si el conjunto trae motivos nuevos contra el caption sin
+    narrativa, se retira la narrativa y quedan fecha + río + los
+    3 bloques deterministas.
+    """
+    caption = _caption_tarjeta_armado(
+        datos, ensemble=ensemble, narrativa_dia=narrativa_dia,
+        eventos_rio=eventos_rio)
+    narrativa = (str(narrativa_dia).strip() if narrativa_dia else "")
+    if not narrativa or narrativa[:40] not in caption:
+        return caption
+    try:
+        import re as _re
+        from .verificacion import contexto_desde_datos, verificar_texto
+        if contexto is None:
+            from .narrador import (_serie_frente,
+                                   determinar_fase_frente)
+            fase_info = determinar_fase_frente(datos, corroboracion)
+            fase = fase_info.get("fase")
+            rels = [0]
+            if fase in ("futura", "en_curso"):
+                rels += [1, 2]
+            if fase == "pasada" or fase_info.get("residual_previo"):
+                rels += [-2, -1]
+            fechas = []
+            serie, _d, _i = _serie_frente(datos)
+            for rel in rels:
+                if rel in serie:
+                    d_rel, i_rel = serie[rel]
+                    t_rel = d_rel.get("time") or []
+                    if i_rel < len(t_rel):
+                        fechas.append(t_rel[i_rel])
+            contexto = contexto_desde_datos(
+                datos=datos, corroboracion=corroboracion,
+                fase_info=fase_info, fechas_permitidas=fechas,
+                rels_default=rels)
+        sin_narrativa = _caption_tarjeta_armado(
+            datos, ensemble=ensemble, narrativa_dia=None,
+            eventos_rio=eventos_rio)
+        limpio = _re.sub(r"<[^>]+>", "", caption)
+        limpio_sin = _re.sub(r"<[^>]+>", "", sin_narrativa)
+        motivos = verificar_texto(limpio, contexto, max_lineas=30,
+                                  max_caracteres=2000)
+        motivos_sin = verificar_texto(limpio_sin, contexto,
+                                      max_lineas=30,
+                                      max_caracteres=2000)
+        nuevos = [m for m in motivos if m not in motivos_sin]
+        if nuevos:
+            logger.warning(
+                "Caption armado no pasó la compuerta (%s); se "
+                "retira la narrativa y quedan mañana/tarde/noche",
+                "; ".join(nuevos))
+            return sin_narrativa
+    except Exception as e:
+        # Sin poder comprobar el conjunto no sale la narrativa:
+        # quedan los bloques deterministas (best-effort).
+        logger.warning(f"Caption: comprobación falló ({e}); se "
+                       "retira la narrativa")
+        return _caption_tarjeta_armado(
+            datos, ensemble=ensemble, narrativa_dia=None,
+            eventos_rio=eventos_rio)
+    return caption
+
+
 # Caption de la gráfica de Navidad (el mismo de siempre).
 CAPTION_NAVIDAD_BASE = (
     "🎄 <b>¿FRÍO EN NAVIDAD?</b> Distribución de la mínima para la "
@@ -940,9 +1032,12 @@ def generar_caption_navidad(distribucion, interpretacion=None, hoy=None):
                         f"{frase_rango_minima(etiqueta)}.")
         prob_lluvia = dist.get('prob_lluvia')
         if prob_lluvia is not None:
-            caption += (" Esa noche puede llover."
+            # prob_lluvia sale de precipitation_sum del 25 completo,
+            # no solo de la noche 24→25: se dice así (28 dic).
+            caption += (" El 25 de diciembre puede llover."
                         if prob_lluvia >= 30 else
-                        " Esa noche la lluvia es poco probable.")
+                        " El 25 de diciembre la lluvia es poco "
+                        "probable.")
         fecha_25 = dist.get('fecha')
         if fecha_25 is not None:
             hoy = hoy or obtener_hora_mexico().date()
@@ -1036,8 +1131,11 @@ def generar_caption_panorama(datos_panorama, hoy=None, eventos_rio=None):
                         f"{_dia_txt(d.get('fecha'))}.")
         if con_lluvia:
             d = max(con_lluvia, key=lambda x: x['prob_lluvia'])
-            caption += (f" El día más lluvioso:"
-                        f"{_dia_txt(d.get('fecha'))}.")
+            # Con probabilidad baja en todos los días no hay «día
+            # más lluvioso» que anunciar (auditoría 28 dic).
+            if d['prob_lluvia'] >= 30:
+                caption += (f" El día con más probabilidad de lluvia:"
+                            f"{_dia_txt(d.get('fecha'))}.")
         if len(caption) <= 1000:
             return caption
         # Recortar por frases completas (nunca a media palabra).

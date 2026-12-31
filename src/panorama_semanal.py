@@ -285,7 +285,7 @@ def _segmentos_resumen(dias):
     con_lluvia = [d for d in dias
                   if isinstance(d.get('fecha'), date)
                   and d.get('prob_lluvia') is not None]
-    if con_lluvia:
+    if con_lluvia and max(d['prob_lluvia'] for d in con_lluvia) >= 30:
         lluvioso = max(con_lluvia, key=lambda d: d['prob_lluvia'])
         fecha = lluvioso['fecha']
         segmentos.append(("LLUVIA: ", True))

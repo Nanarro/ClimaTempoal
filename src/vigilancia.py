@@ -207,12 +207,23 @@ def detectar_eventos(datos, ahora=None, snapshot_previo=None):
             or (caida >= 8 and _es_norte(dir_dom))
         ):
             sev = 3 if (caida >= 8 or rafagas_norte >= 60) else 2
+            # Solo se afirma viento del norte si hay evidencia de
+            # norte; el frente también puede dispararse por lluvia
+            # (auditoría 28 dic: se inventaba el viento).
+            hay_norte = rafagas_norte >= 35 or _es_norte(dir_dom)
+            detalle_frente = (
+                f"La temperatura máxima cae de {tmax_prev:.0f}° a "
+                f"{tmax:.0f}°"
+                + (f" (mínima {tmin:.0f}°)" if tmin is not None else "")
+                + (", con viento fuerte del norte." if hay_norte
+                   else ", con lluvia."))
             agregar(
                 "frente_frio", fecha, sev,
                 f"Frente frío {etiqueta} en Tempoal",
-                f"La temperatura máxima cae de {tmax_prev:.0f}° a {tmax:.0f}° "
-                f"(mínima {tmin:.0f}°), con viento fuerte del norte.",
-                "Chamarra gruesa desde temprano y asegurar cosas sueltas.",
+                detalle_frente,
+                "Chamarra gruesa desde temprano"
+                + (" y asegurar cosas sueltas." if hay_norte
+                   else " y paraguas a la mano."),
             )
         elif rafagas_norte >= 45:
             agregar(
@@ -287,9 +298,11 @@ def detectar_eventos(datos, ahora=None, snapshot_previo=None):
                 f"El modelo marca nieve {etiqueta} en Tempoal (sospechoso)",
                 "Con un frente frío el modelo a veces marca nieve por el "
                 "aire frío en altura, aunque en el suelo no llegue a nevar. "
-                f"La mínima esperada es de {tmin:.0f}°.",
-                "No alarmarse todavía: abrigarse por el frío, que ese "
-                "sí es seguro.",
+                + ("La mínima esperada es de "
+                 f"{tmin:.0f}°." if tmin is not None
+                 else "No se espera frío de nieve en el suelo."),
+                "No alarmarse todavía; abrigarse por el frío que sí "
+                "se espera en el suelo.",
             )
 
         if (codigos_dia & {45, 48}) and (
@@ -307,7 +320,9 @@ def detectar_eventos(datos, ahora=None, snapshot_previo=None):
             agregar(
                 "frio", fecha, sev,
                 f"Frío fuerte {etiqueta} en Tempoal",
-                f"Mínima de {tmin:.0f}° y máxima de solo {tmax:.0f}°"
+                f"Mínima de {tmin:.0f}°"
+                + (f" y máxima de solo {tmax:.0f}°"
+                   if tmax is not None else "")
                 + ("; se va a sentir todavía más frío con el viento."
                    if sens_min is not None and sens_min <= tmin - 3
                    else "."),
@@ -315,7 +330,9 @@ def detectar_eventos(datos, ahora=None, snapshot_previo=None):
                 "cuidar a niños y adultos mayores.",
                 detalle_tecnico=(
                     f"Mínima {tmin:.0f} C, sensación mínima "
-                    f"{sens_min:.0f} C, máxima {tmax:.0f} C."
+                    f"{sens_min:.0f} C"
+                    + (f", máxima {tmax:.0f} C." if tmax is not None
+                       else ".")
                     if sens_min is not None else None),
             )
 
@@ -324,7 +341,8 @@ def detectar_eventos(datos, ahora=None, snapshot_previo=None):
             agregar(
                 "calor_extremo", fecha, sev_calor,
                 f"Calor extremo {etiqueta} en Tempoal",
-                f"Máxima de {tmax:.0f}°"
+                (f"Máxima de {tmax:.0f}°" if tmax is not None
+                 else "Calor que se va a sentir muy fuerte")
                 + ("; se va a sentir todavía más calor."
                    if sens_max is not None and tmax is not None
                    and sens_max >= tmax + 3 else "."),
@@ -682,14 +700,14 @@ def corroborar_con_smn():
             )
         if not enlaces:
             logger.warning("SMN: no se encontró el PDF del aviso")
-            return None
+            raise RuntimeError("PDF del aviso SMN no encontrado")
         url_pdf = enlaces[0]
         if url_pdf.startswith("/"):
             url_pdf = "https://smn.conagua.gob.mx" + url_pdf
         elif not url_pdf.startswith("http"):
             url_pdf = "https://smn.conagua.gob.mx/" + url_pdf.lstrip("/")
         pdf = None
-        for _ in range(3):
+        for intento_pdf in range(3):
             try:
                 pdf = requests.get(
                     url_pdf, timeout=60,
@@ -699,9 +717,12 @@ def corroborar_con_smn():
                 break
             except requests.RequestException:
                 pdf = None
+                if intento_pdf < 2:
+                    import time as _time
+                    _time.sleep(2 * (intento_pdf + 1))
         if pdf is None:
             logger.warning("SMN: el PDF oficial no bajó completo")
-            return None
+            raise RuntimeError("PDF del aviso SMN no bajó")
         from pypdf import PdfReader
 
         lector = PdfReader(io.BytesIO(pdf.content))
@@ -712,8 +733,10 @@ def corroborar_con_smn():
         logger.warning(f"SMN: no se pudo corroborar: {e}")
         municipal = obtener_pronostico_smn_tempoal()
         if municipal:
+            # PDF no leído != aviso sin frente (28 dic 2026).
             return {"fuente": "SMN (CONAGUA), pronóstico municipal",
                     "url": URL_SMN_MUNICIPAL, "numero_aviso": None,
+                    "aviso_leido": False,
                     "fecha_aviso": None, "frente_numero": None,
                     "menciona_veracruz": True,
                     "menciona_tamaulipas": False,
@@ -789,6 +812,7 @@ def _parsear_aviso_smn(texto):
             texto_min, flags=re.DOTALL):
         desde = fecha_aviso + timedelta(days=1)
     return {
+        "aviso_leido": True,
         "fenomenos": fenomenos,
         "menciona_region": ("Veracruz" in texto_norm
                             or "Tamaulipas" in texto_norm),
@@ -817,7 +841,18 @@ def texto_corroboracion(corroboracion, eventos):
             + f", frente frío número {corroboracion['frente_numero']}. "
             "Datos de Open-Meteo."
         )
-    return "Datos de Open-Meteo, corroborados con el aviso del SMN."
+    if corroboracion and corroboracion.get("aviso_leido") is False:
+        if corroboracion.get("municipal"):
+            return ("Datos de Open-Meteo y pronóstico oficial del "
+                    "SMN para Tempoal.")
+        return "Datos de Open-Meteo."
+    if corroboracion and corroboracion.get("municipal"):
+        return ("Datos de Open-Meteo y pronóstico oficial del SMN "
+                "para Tempoal.")
+    if corroboracion:
+        return "Datos de Open-Meteo, corroborados con el aviso del SMN."
+    # Sin respuesta del SMN no se afirma corroboracion (28 dic).
+    return "Datos de Open-Meteo."
 
 
 def _contexto_aviso(eventos, datos, corroboracion=None,
@@ -861,7 +896,12 @@ def _texto_publico_valido(texto, fase_frente=None,
         return False
     if contexto is not None:
         from .verificacion import verificar_texto
-        return not verificar_texto(texto, contexto)
+        try:
+            return not verificar_texto(texto, contexto)
+        except Exception as e:
+            logger.warning(f"Alertas: comprobación falló ({e}); "
+                           "párrafo IA descartado")
+            return False
     t = texto.lower()
     if re.search(
             r"km/h|hpa|\bmm\b|\d+\s*%|presión atmosférica|"
@@ -896,7 +936,7 @@ def _lineas_smn_municipal(corroboracion):
     return "\n".join(lineas) + "\n"
 
 
-def diagnosticar_con_ia(eventos, datos, corroboracion=None):
+def _diagnosticar_con_ia_impl(eventos, datos, corroboracion=None):
     """
     Gemini (respaldo Groq) revisa los eventos detectados: confirma si
     son creíbles para Tempoal o probable error del modelo (ej. nieve
@@ -963,7 +1003,15 @@ def diagnosticar_con_ia(eventos, datos, corroboracion=None):
         numero = (corroboracion or {}).get('frente_numero')
         if not numero:
             fase_frente_local = fase_frente
-            if corroboracion:
+            if corroboracion and corroboracion.get(
+                    "aviso_leido") is False:
+                oficial = (
+                    "\nNo se pudo leer el aviso del SMN/CONAGUA en "
+                    "esta corrida (solo pronóstico municipal): no "
+                    "pongas número de frente, no cites el aviso ni "
+                    "digas que no confirma frente; describe el "
+                    "viento y el frío en palabras.\n")
+            elif corroboracion:
                 oficial = (
                     "\nFuente oficial SMN: el aviso vigente no "
                     "confirma un frente frío numerado; no lo llames "
@@ -1049,6 +1097,20 @@ def diagnosticar_con_ia(eventos, datos, corroboracion=None):
         return texto.strip()[:700], "IA verificada"
     return None, None
 
+
+def diagnosticar_con_ia(eventos, datos, corroboracion=None):
+    """Diagnóstico IA best-effort TOTAL (auditoría 28 dic 2026):
+    cualquier excepción (datos raros, compuerta, red) devuelve
+    (None, None) y el aviso determinista sale igual."""
+    try:
+        return _diagnosticar_con_ia_impl(eventos, datos,
+                                         corroboracion)
+    except Exception as e:
+        logger.warning(f"Alertas: diagnóstico IA falló ({e}); "
+                       "aviso sin IA")
+        return None, None
+
+
 def ajustar_eventos_por_fase(eventos, datos, corroboracion=None):
     """Reconcilia títulos deterministas con la fase real del frente.
 
@@ -1130,8 +1192,15 @@ def formatear_aviso(eventos, ahora=None, diagnostico=None, nombre_ia=None,
     if contexto is not None and diagnostico:
         from .verificacion import verificar_texto
         limpio = re.sub(r"</?b>", "", texto)
-        motivos = verificar_texto(limpio, contexto, max_lineas=30,
-                                  max_caracteres=2000)
+        try:
+            motivos = verificar_texto(limpio, contexto,
+                                      max_lineas=30,
+                                      max_caracteres=2000)
+        except Exception as e:
+            logger.warning(
+                "Aviso armado: comprobación falló (%s); se retira "
+                "el párrafo de IA", e)
+            motivos = ["comprobación falló"]
         if motivos:
             logger.warning(
                 "Aviso armado no pasó la compuerta (%s); se retira "
@@ -1147,20 +1216,51 @@ def _base(base_dir=None):
 
 
 def cargar_estado(base_dir=None):
+    """Estado anti-spam: dict válido, o None si está corrupto.
+
+    Corrupto (JSON ilegible, no-dict o campos con tipo equivocado,
+    p. ej. conflicto de merge o escritura cortada) NO equivale a
+    "nada avisado": eso re-avisaba todo por Telegram/Facebook, y un
+    no-dict tumbaba la revisión con AttributeError (auditoría
+    28 dic). Quien llama falla cerrado y no sobrescribe el archivo.
+    """
     ruta = _base(base_dir) / "docs" / "data" / "alertas-estado.json"
-    if ruta.exists():
-        try:
-            return json.loads(ruta.read_text(encoding="utf-8"))
-        except (ValueError, OSError):
-            pass
-    return {"avisados": {}, "snapshot": {}, "ultima_revision": None}
+    if not ruta.exists():
+        return {"avisados": {}, "snapshot": {}, "ultima_revision": None}
+    try:
+        estado = json.loads(ruta.read_text(encoding="utf-8"))
+    except (ValueError, OSError) as e:
+        logger.error(f"❌ Alertas: estado corrupto en {ruta} ({e})")
+        return None
+    avisados = estado.get("avisados") if isinstance(estado, dict) else None
+    snapshot_guardado = (estado.get("snapshot")
+                         if isinstance(estado, dict) else None)
+    if (not isinstance(avisados, dict)
+            or not isinstance(snapshot_guardado, dict)
+            or any(not isinstance(k, str)
+                   or not isinstance(v, (int, float))
+                   or isinstance(v, bool)
+                   for k, v in avisados.items())
+            or any(not isinstance(v, dict)
+                   for v in snapshot_guardado.values())):
+        logger.error(f"❌ Alertas: estado corrupto en {ruta} "
+                     "(estructura inválida)")
+        return None
+    return estado
+
+
+def _escribir_json_atomico(ruta, datos):
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    import os as _os
+    temporal = ruta.with_name(f".{ruta.name}.{_os.getpid()}.tmp")
+    temporal.write_text(json.dumps(datos, ensure_ascii=False, indent=1),
+                        encoding="utf-8")
+    _os.replace(temporal, ruta)
 
 
 def guardar_estado(estado, base_dir=None):
     ruta = _base(base_dir) / "docs" / "data" / "alertas-estado.json"
-    ruta.parent.mkdir(parents=True, exist_ok=True)
-    ruta.write_text(json.dumps(estado, ensure_ascii=False, indent=1),
-                    encoding="utf-8")
+    _escribir_json_atomico(ruta, estado)
 
 
 # Únicos campos que pueden salir al JSON público de la web.
@@ -1175,12 +1275,8 @@ def publicar_alerta_actual(eventos, ahora, base_dir=None):
     ruta.parent.mkdir(parents=True, exist_ok=True)
     publicos = [{k: ev[k] for k in CAMPOS_PUBLICOS if k in ev}
                 for ev in eventos]
-    ruta.write_text(
-        json.dumps({"actualizada": ahora.isoformat(),
-                    "eventos": publicos},
-                   ensure_ascii=False, indent=1),
-        encoding="utf-8",
-    )
+    _escribir_json_atomico(
+        ruta, {"actualizada": ahora.isoformat(), "eventos": publicos})
 
 
 def revisar_alertas(base_dir=None, ahora=None, enviar=True, datos=None,
@@ -1189,10 +1285,15 @@ def revisar_alertas(base_dir=None, ahora=None, enviar=True, datos=None,
     ahora = ahora or datetime.now(TZ)
     datos = datos or obtener_datos_alerta()
     if not datos:
+        # Fallo visible: devolver [] dejaba el workflow en verde con
+        # la vigilancia caída y la alerta web vieja sin actualizar.
         logger.error("Alertas: sin datos de Open-Meteo")
-        return []
+        raise RuntimeError("Alertas: sin datos de Open-Meteo")
 
     estado = cargar_estado(base_dir)
+    estado_corrupto = estado is None
+    if estado_corrupto:
+        estado = {"avisados": {}, "snapshot": {}}
     eventos = detectar_eventos(
         datos, ahora=ahora, snapshot_previo=estado.get("snapshot")
     )
@@ -1200,6 +1301,13 @@ def revisar_alertas(base_dir=None, ahora=None, enviar=True, datos=None,
         datos_rio = obtener_datos_rio()
     eventos = sorted(eventos + detectar_rio(datos_rio, datos, ahora),
                      key=lambda e: (-e["severidad"], e["fecha"]))
+    if estado_corrupto:
+        # La web sí refleja los eventos; Telegram/Facebook no salen
+        # (sin anti-spam fiable se duplicaría) y el archivo corrupto
+        # no se sobrescribe: se repara desde el historial de git.
+        publicar_alerta_actual(eventos, ahora, base_dir)
+        raise RuntimeError(
+            "Alertas: estado anti-spam corrupto, no se envió nada")
     avisados = dict(estado.get("avisados", {}))
     nuevos = eventos if forzar else [
         ev for ev in eventos
@@ -1216,29 +1324,50 @@ def revisar_alertas(base_dir=None, ahora=None, enviar=True, datos=None,
         if not madrugada or ev["severidad"] >= 3 or ev["fecha"] == hoy
     ]
 
+    smn_intentado = corroboracion is not None
     if a_enviar and enviar and corroboracion is None:
         # Corroborar ANTES de nombrar el evento: con SMN en la
         # región hoy + viento fuerte local hoy, el frente entra
-        # hoy aunque la caída sea mañana (23 dic 2026).
+        # hoy aunque la caída sea mañana (23 dic 2026). Una sola
+        # vez por corrida: si ya dio None no se reintenta abajo.
+        smn_intentado = True
         corroboracion = corroborar_con_smn()
+        smn_intentado = True
     a_enviar = ajustar_eventos_por_fase(a_enviar, datos,
                                         corroboracion)
     eventos = ajustar_eventos_por_fase(eventos, datos,
                                        corroboracion)
     enviados = []
+    fallo_telegram = False
     if a_enviar:
         ok = True
         if enviar:
             from .telegram_bot import enviar_mensaje_telegram
-            if corroboracion is None:
+            if corroboracion is None and not smn_intentado:
+                # Solo si no se intento ya: si el SMN cayo, pedirlo
+                # otra vez en la misma corrida solo suma minutos de
+                # timeout (PDF 3x60 s + municipal 60 s) al aviso.
+                smn_intentado = True
                 corroboracion = corroborar_con_smn()
-            diagnostico, nombre_ia = diagnosticar_con_ia(
-                a_enviar, datos, corroboracion
-            )
+            try:
+                diagnostico, nombre_ia = diagnosticar_con_ia(
+                    a_enviar, datos, corroboracion
+                )
+            except Exception as e:
+                logger.warning(f"Alertas: diagnóstico IA falló "
+                               f"({e}); aviso sin IA")
+                diagnostico, nombre_ia = None, None
+            try:
+                contexto_aviso = _contexto_aviso(
+                    a_enviar, datos, corroboracion)
+            except Exception as e:
+                logger.warning(f"Alertas: contexto falló ({e}); "
+                               "aviso determinista sin IA")
+                contexto_aviso = None
+                diagnostico = None
             texto_aviso = formatear_aviso(
                 a_enviar, ahora, diagnostico, nombre_ia, corroboracion,
-                contexto=_contexto_aviso(a_enviar, datos,
-                                         corroboracion)
+                contexto=contexto_aviso
             )
             # Sin enlace «Compártelo» en el texto público (decisión
             # de Genaro 2026-12-21: en Facebook parece sospechoso).
@@ -1250,10 +1379,18 @@ def revisar_alertas(base_dir=None, ahora=None, enviar=True, datos=None,
             # afecta el aviso de Telegram ni el anti-spam.
             if ok:
                 try:
-                    from .facebook import publicar_aviso
+                    from .facebook import configurado, publicar_aviso
                     post_id = publicar_aviso(
                         texto_aviso, clave=clave_aviso,
                         base_dir=base_dir)
+                    if not post_id and configurado():
+                        # El anti-spam se marca por Telegram: este
+                        # aviso ya no se reintentará en Facebook.
+                        # Que al menos quede como error visible.
+                        logger.error(
+                            "❌ Alertas: el aviso salió por Telegram "
+                            "pero NO en Facebook y no se reintentará "
+                            "solo (anti-spam ya marcado)")
                     if post_id:
                         from .compartir import (
                             actualizar_compartir_aviso)
@@ -1264,10 +1401,15 @@ def revisar_alertas(base_dir=None, ahora=None, enviar=True, datos=None,
                     logger.warning(f"⚠️  Facebook no disponible ({e})")
         if ok:
             enviados = a_enviar
-            for ev in a_enviar:
-                avisados[ev["id"]] = ev["severidad"]
+            if enviar:
+                # Con enviar=False (prueba --sin-enviar) NO se marca
+                # el anti-spam: marcarlo suprimía el aviso real de
+                # la siguiente revisión horaria.
+                for ev in a_enviar:
+                    avisados[ev["id"]] = ev["severidad"]
         else:
             logger.error("Alertas: Telegram no aceptó el aviso")
+            fallo_telegram = True
 
     limite = (ahora.date() - timedelta(days=2)).isoformat()
     avisados = {
@@ -1278,8 +1420,10 @@ def revisar_alertas(base_dir=None, ahora=None, enviar=True, datos=None,
         "snapshot": snapshot(datos),
         "ultima_revision": ahora.isoformat(),
     }
-    # Solo se guarda (y commitea) si cambió algo de fondo, no por la hora
-    if (
+    # Solo se guarda (y commitea) si cambió algo de fondo, no por la
+    # hora. Una prueba sin enviar tampoco toca el estado (snapshot
+    # incluido: consumirlo tapaba el cambio brusco siguiente).
+    if enviar and (
         estado_nuevo["avisados"] != estado.get("avisados")
         or estado_nuevo["snapshot"] != estado.get("snapshot")
     ):
@@ -1304,4 +1448,9 @@ def revisar_alertas(base_dir=None, ahora=None, enviar=True, datos=None,
         f"Alertas: {len(eventos)} evento(s) detectado(s), "
         f"{len(enviados)} avisado(s)"
     )
+    if fallo_telegram:
+        # Estado/web ya guardados y anti-spam sin marcar (se
+        # reintenta la próxima hora), pero el workflow debe salir
+        # en rojo: en verde, un token roto pasaba inadvertido.
+        raise RuntimeError("Alertas: Telegram no aceptó el aviso")
     return enviados
