@@ -1,7 +1,7 @@
 {
-  "text": "¡Hola, mi gente de Tempoal! Este último día del año se despide con un ambiente muy agradable y sin una sola gota de lluvia, ideal para disfrutar al aire libre. Amanecemos con unos frescos 18° que ameritan una chamarra ligera, pero conforme avance el día el termómetro subirá hasta alcanzar unos cálidos 25° por la tarde, bajando de nuevo hacia los 20° al caer la noche. El viento estará tranquilo y el cielo se mantendrá completamente despejado para recibir el Año Nuevo con toda la actitud.",
-  "generated_at": "2026-12-31T06:11:14.719594-06:00",
-  "weather_time": "2026-12-31T06:00",
+  "text": "¡Buenos días, Tempoal! Hoy cerramos el año con un clima muy agradable y sin lluvia esperada en todo el día. Amaneceremos con algo de niebla y una fresca mañana de 17°, ideal para salir abrigados con una chamarra ligera. Conforme avance el día el ambiente se despejará y alcanzaremos una agradable temperatura de 25° por la tarde, mientras que por la noche el termómetro marcará 20° bajo un cielo totalmente despejado. Disfruten con tranquilidad las celebraciones de fin de año, ya que las condiciones se mantendrán estables los próximos días.",
+  "generated_at": "2026-12-31T14:11:33.607261-06:00",
+  "weather_time": "2026-12-31T14:00",
   "huella_datos": [
     [
       "2026-12-31",
@@ -24,7 +24,7 @@
     [
       "2027-01-02",
       26,
-      18,
+      17,
       0,
       0,
       1,
@@ -37,12 +37,12 @@
     "viento_fuerte_hoy": false,
     "rafaga_hoy": 28.4,
     "smn_region_hoy": false,
-    "smn_desde": "2026-12-30",
-    "tmax_hoy": 26.2,
+    "smn_desde": "2026-12-31",
+    "tmax_hoy": 26.0,
     "tmax_cambio": null,
     "smn_frente": null,
-    "smn_aviso": "364",
-    "smn_fecha_aviso": "2026-12-30",
+    "smn_aviso": "365",
+    "smn_fecha_aviso": "2026-12-31",
     "smn_veracruz": true,
     "smn_tamaulipas": true,
     "smn_fenomeno_norte": true
