@@ -1,6 +1,6 @@
 {
  "presentacion": {
-  "huella": "e6df4bce0ddef654c726a4e2891b9d90fc5fd0b579e2e1122c41ea6900127bb5",
+  "huella": "bfb0aee3907868c5dbeeef216cf680cb691065ff52d26df8bf669bfa0907a10e",
   "post_id": null
  },
  "tarjeta:2026-12-18": "9bb0f594ccb99a1ae323eab5398c030aff5fd44ce747f6bfb74891994bed45c5",
@@ -95,5 +95,9 @@
  "tarjeta:2027-01-01": {
   "huella": "105b2674d4a59ec5edfeb15f2ee0d89602bd554d1974391bc46d594debd2335e",
   "post_id": "1416474564893008_122109477639589091"
+ },
+ "aviso:niebla:2027-01-02": {
+  "huella": "bd217c44fe2574afd90c0135ae6fd7d9da925b43fecba8fe5c91c7a9fa2db6c7",
+  "post_id": "1416474564893008_122109484653589091"
  }
 }

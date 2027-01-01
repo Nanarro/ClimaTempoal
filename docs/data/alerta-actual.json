@@ -1,19 +1,19 @@
 {
- "actualizada": "2026-12-31T21:45:16.723513-06:00",
+ "actualizada": "2027-01-01T06:40:13.204462-06:00",
  "eventos": [
   {
-   "id": "niebla:2026-12-31",
+   "id": "niebla:2027-01-01",
    "tipo": "niebla",
-   "fecha": "2026-12-31",
+   "fecha": "2027-01-01",
    "severidad": 1,
    "titulo": "Niebla densa hoy temprano en Tempoal",
    "detalle": "Visibilidad muy baja en la madrugada y primeras horas.",
    "preparar": "Manejar despacio y con luces encendidas."
   },
   {
-   "id": "niebla:2027-01-01",
+   "id": "niebla:2027-01-02",
    "tipo": "niebla",
-   "fecha": "2027-01-01",
+   "fecha": "2027-01-02",
    "severidad": 1,
    "titulo": "Niebla densa mañana temprano en Tempoal",
    "detalle": "Visibilidad muy baja en la madrugada y primeras horas.",
