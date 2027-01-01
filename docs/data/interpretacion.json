@@ -1,7 +1,7 @@
 {
-  "text": "¡Buenos días, mi gente de Tempoal! Arrancamos este primero de enero con una mañana fresca de 18°, ideal para salir bien abrigados con su chamarra. Conforme avance el día el ambiente se pondrá más cálido hasta alcanzar los 25° por la tarde, con cielos despejados donde incluso podría caer alguna llovizna muy ligera sin mayor complicación. Por la noche refrescará de nuevo con 21° bajo un cielo despejado, mientras disfrutamos de un viento tranquilo y un clima bastante estable para iniciar el año.",
-  "generated_at": "2027-01-01T03:39:54.836255-06:00",
-  "weather_time": "2027-01-01T03:30",
+  "text": "¡Feliz Año Nuevo, mi gente de Tempoal! Arrancamos este primero de enero con un ambiente muy agradable y tiempo estable para disfrutar en familia. Hoy tendremos una mañana fresca de 18°, ideal para salir con una chamarra ligera mientras saludamos el nuevo año. Conforme avance el día el termómetro subirá templado hasta los 25° bajo un cielo mayormente despejado y sin lluvia esperada en ningún momento. Por la noche refrescará de nuevo hasta los 20° con viento tranquilo, perfecto para descansar plácidamente.",
+  "generated_at": "2027-01-01T12:08:00.581549-06:00",
+  "weather_time": "2027-01-01T12:00",
   "huella_datos": [
     [
       "2027-01-01",
@@ -10,12 +10,12 @@
       0,
       0,
       1,
-      51
+      45
     ],
     [
       "2027-01-02",
       26,
-      18,
+      17,
       0,
       0,
       1,
@@ -35,10 +35,10 @@
   "auditoria": {
     "fase": "sin_evidencia",
     "viento_fuerte_hoy": false,
-    "rafaga_hoy": 18.4,
+    "rafaga_hoy": 17.3,
     "smn_region_hoy": false,
     "smn_desde": "2026-12-31",
-    "tmax_hoy": 25.7,
+    "tmax_hoy": 26.0,
     "tmax_cambio": null,
     "smn_frente": null,
     "smn_aviso": "365",
