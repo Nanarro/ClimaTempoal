@@ -1,7 +1,7 @@
 {
-  "text": "¡Buenos días, Tempoal! Hoy cerramos el año con un clima muy agradable y sin lluvia esperada en todo el día. Amaneceremos con algo de niebla y una fresca mañana de 17°, ideal para salir abrigados con una chamarra ligera. Conforme avance el día el ambiente se despejará y alcanzaremos una agradable temperatura de 25° por la tarde, mientras que por la noche el termómetro marcará 20° bajo un cielo totalmente despejado. Disfruten con tranquilidad las celebraciones de fin de año, ya que las condiciones se mantendrán estables los próximos días.",
-  "generated_at": "2026-12-31T14:11:33.607261-06:00",
-  "weather_time": "2026-12-31T14:00",
+  "text": "¡Hola, mi gente de Tempoal! Este jueves cerramos el año con un ambiente muy agradable bajo el sol y sin nada de lluvia durante toda la jornada. Arrancamos temprano con algo de niebla y una fresca mañana de 17° que amerita su chamarra ligera, pero conforme avance el día el calorcito se hará presente hasta llegar a los 25° por la tarde con un viento de componente este que apenas se sentirá, terminando la noche despejados y tranquilos con 20°. ¡A disfrutar al máximo este fin de año con la familia!",
+  "generated_at": "2026-12-31T19:38:10.189789-06:00",
+  "weather_time": "2026-12-31T19:30",
   "huella_datos": [
     [
       "2026-12-31",
@@ -24,7 +24,7 @@
     [
       "2027-01-02",
       26,
-      17,
+      18,
       0,
       0,
       1,
@@ -35,10 +35,10 @@
   "auditoria": {
     "fase": "sin_evidencia",
     "viento_fuerte_hoy": false,
-    "rafaga_hoy": 28.4,
+    "rafaga_hoy": 29.2,
     "smn_region_hoy": false,
     "smn_desde": "2026-12-31",
-    "tmax_hoy": 26.0,
+    "tmax_hoy": 26.2,
     "tmax_cambio": null,
     "smn_frente": null,
     "smn_aviso": "365",
