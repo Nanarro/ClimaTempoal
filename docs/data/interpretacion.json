@@ -1,21 +1,12 @@
 {
-  "text": "¡Hola, mi gente de Tempoal! Este jueves cerramos el año con un ambiente muy agradable bajo el sol y sin nada de lluvia durante toda la jornada. Arrancamos temprano con algo de niebla y una fresca mañana de 17° que amerita su chamarra ligera, pero conforme avance el día el calorcito se hará presente hasta llegar a los 25° por la tarde con un viento de componente este que apenas se sentirá, terminando la noche despejados y tranquilos con 20°. ¡A disfrutar al máximo este fin de año con la familia!",
-  "generated_at": "2026-12-31T19:38:10.189789-06:00",
-  "weather_time": "2026-12-31T19:30",
+  "text": "¡Buenos días, mi gente de Tempoal! Arrancamos este primero de enero con una mañana fresca de 18°, ideal para salir bien abrigados con su chamarra. Conforme avance el día el ambiente se pondrá más cálido hasta alcanzar los 25° por la tarde, con cielos despejados donde incluso podría caer alguna llovizna muy ligera sin mayor complicación. Por la noche refrescará de nuevo con 21° bajo un cielo despejado, mientras disfrutamos de un viento tranquilo y un clima bastante estable para iniciar el año.",
+  "generated_at": "2027-01-01T03:39:54.836255-06:00",
+  "weather_time": "2027-01-01T03:30",
   "huella_datos": [
-    [
-      "2026-12-31",
-      26,
-      15,
-      0,
-      0,
-      2,
-      45
-    ],
     [
       "2027-01-01",
       26,
-      17,
+      16,
       0,
       0,
       1,
@@ -28,6 +19,15 @@
       0,
       0,
       1,
+      51
+    ],
+    [
+      "2027-01-03",
+      28,
+      16,
+      0,
+      0,
+      1,
       45
     ]
   ],
@@ -35,10 +35,10 @@
   "auditoria": {
     "fase": "sin_evidencia",
     "viento_fuerte_hoy": false,
-    "rafaga_hoy": 29.2,
+    "rafaga_hoy": 18.4,
     "smn_region_hoy": false,
     "smn_desde": "2026-12-31",
-    "tmax_hoy": 26.2,
+    "tmax_hoy": 25.7,
     "tmax_cambio": null,
     "smn_frente": null,
     "smn_aviso": "365",
