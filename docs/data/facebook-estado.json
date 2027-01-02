@@ -99,5 +99,9 @@
  "aviso:niebla:2027-01-02": {
   "huella": "bd217c44fe2574afd90c0135ae6fd7d9da925b43fecba8fe5c91c7a9fa2db6c7",
   "post_id": "1416474564893008_122109484653589091"
+ },
+ "tarjeta:2027-01-02": {
+  "huella": "3cc08fe6c45dcfd5b3c1381f20ac10ff98780f44bac99bffb2782befedacffbe",
+  "post_id": "1416474564893008_122109778251589091"
  }
 }
