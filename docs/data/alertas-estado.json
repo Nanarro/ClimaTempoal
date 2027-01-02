@@ -12,23 +12,23 @@
    "lluvia_mm": 0.0
   },
   "2027-01-01": {
-   "tmax": 26.1,
+   "tmax": 26.2,
    "tmin": 15.9,
-   "lluvia_prob": 2,
+   "lluvia_prob": 0,
    "lluvia_mm": 0.0
   },
   "2027-01-02": {
-   "tmax": 25.9,
-   "tmin": 17.0,
-   "lluvia_prob": 4,
-   "lluvia_mm": 0.6
+   "tmax": 25.8,
+   "tmin": 16.2,
+   "lluvia_prob": 2,
+   "lluvia_mm": 0.2
   },
   "2027-01-03": {
-   "tmax": 27.8,
+   "tmax": 27.7,
    "tmin": 16.3,
    "lluvia_prob": 0,
    "lluvia_mm": 0.0
   }
  },
- "ultima_revision": "2027-01-01T14:49:40.613156-06:00"
+ "ultima_revision": "2027-01-01T19:56:33.327402-06:00"
 }
