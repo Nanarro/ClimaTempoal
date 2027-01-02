@@ -5,12 +5,6 @@
   "niebla:2027-01-02": 1
  },
  "snapshot": {
-  "2026-12-31": {
-   "tmax": 26.2,
-   "tmin": 15.1,
-   "lluvia_prob": 0,
-   "lluvia_mm": 0.0
-  },
   "2027-01-01": {
    "tmax": 26.2,
    "tmin": 15.9,
@@ -18,17 +12,23 @@
    "lluvia_mm": 0.0
   },
   "2027-01-02": {
-   "tmax": 25.8,
-   "tmin": 16.2,
+   "tmax": 26.0,
+   "tmin": 16.0,
    "lluvia_prob": 2,
-   "lluvia_mm": 0.2
+   "lluvia_mm": 0.1
   },
   "2027-01-03": {
    "tmax": 27.7,
-   "tmin": 16.3,
+   "tmin": 17.0,
+   "lluvia_prob": 0,
+   "lluvia_mm": 0.0
+  },
+  "2027-01-04": {
+   "tmax": 27.2,
+   "tmin": 16.8,
    "lluvia_prob": 0,
    "lluvia_mm": 0.0
   }
  },
- "ultima_revision": "2027-01-01T19:56:33.327402-06:00"
+ "ultima_revision": "2027-01-02T03:00:26.300756-06:00"
 }
