@@ -1,11 +1,20 @@
 {
-  "text": "¡Feliz Año Nuevo, mi gente de Tempoal! Arrancamos este primero de enero con un ambiente muy agradable y tiempo estable para disfrutar en familia. Hoy tendremos una mañana fresca de 18°, ideal para salir con una chamarra ligera mientras saludamos el nuevo año. Conforme avance el día el termómetro subirá templado hasta los 25° bajo un cielo mayormente despejado y sin lluvia esperada en ningún momento. Por la noche refrescará de nuevo hasta los 20° con viento tranquilo, perfecto para descansar plácidamente.",
-  "generated_at": "2027-01-01T12:08:00.581549-06:00",
-  "weather_time": "2027-01-01T12:00",
+  "text": "Buenos días, Tempoal. Arrancamos este sábado con una mañana fresca de 18° y niebla, ideal para salir abrigados con su chamarra. Conforme avance el día, el ambiente se tornará cálido y el cielo quedará completamente despejado alcanzando los 26°, mientras que por la noche el termómetro descenderá a 20° con viento tranquilo del sureste y sin lluvia esperada.",
+  "generated_at": "2027-01-02T07:31:05.466428-06:00",
+  "weather_time": "2027-01-02T07:30",
   "huella_datos": [
     [
-      "2027-01-01",
+      "2027-01-02",
       26,
+      15,
+      0,
+      0,
+      1,
+      45
+    ],
+    [
+      "2027-01-03",
+      28,
       16,
       0,
       0,
@@ -13,18 +22,9 @@
       45
     ],
     [
-      "2027-01-02",
-      26,
+      "2027-01-04",
+      27,
       17,
-      0,
-      0,
-      1,
-      51
-    ],
-    [
-      "2027-01-03",
-      28,
-      16,
       0,
       0,
       1,
@@ -35,16 +35,16 @@
   "auditoria": {
     "fase": "sin_evidencia",
     "viento_fuerte_hoy": false,
-    "rafaga_hoy": 17.3,
+    "rafaga_hoy": 22.3,
     "smn_region_hoy": false,
-    "smn_desde": "2026-12-31",
-    "tmax_hoy": 26.0,
+    "smn_desde": "2027-01-01",
+    "tmax_hoy": 26.4,
     "tmax_cambio": null,
-    "smn_frente": null,
-    "smn_aviso": "365",
-    "smn_fecha_aviso": "2026-12-31",
+    "smn_frente": 16,
+    "smn_aviso": "001",
+    "smn_fecha_aviso": "2027-01-01",
     "smn_veracruz": true,
     "smn_tamaulipas": true,
-    "smn_fenomeno_norte": true
+    "smn_fenomeno_norte": false
   }
 }
